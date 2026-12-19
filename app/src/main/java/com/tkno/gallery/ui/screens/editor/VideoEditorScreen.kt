@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem as ExoMediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
@@ -64,6 +65,7 @@ import com.tkno.gallery.util.VideoEditorUtils
 import com.tkno.gallery.util.VideoEngineManager
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -91,9 +93,13 @@ fun VideoEditorScreen(
     var totalDurationMs by remember { mutableLongStateOf(mediaItem.durationMs.coerceAtLeast(1000L)) }
     var currentPlaybackPositionMs by remember { mutableLongStateOf(0L) }
     var isPlaying by remember { mutableStateOf(false) }
+    var isVideoLoading by remember { mutableStateOf(true) }
+    var isVideoBuffering by remember { mutableStateOf(true) }
+    var videoLoadError by remember { mutableStateOf<String?>(null) }
+    var retryTrigger by remember { mutableIntStateOf(0) }
 
     // Hardened ExoPlayer initialization
-    val player = remember(context, mediaItem.uri) {
+    val player = remember(context, mediaItem.uri, retryTrigger) {
         VideoEngineManager.createHardenedPlayer(context).apply {
             setMediaItem(ExoMediaItem.fromUri(mediaItem.uri))
             repeatMode = Player.REPEAT_MODE_OFF
@@ -188,19 +194,34 @@ fun VideoEditorScreen(
 
     // Load timeline preview thumbnails
     var timelineThumbnails by remember { mutableStateOf<List<Bitmap>>(emptyList()) }
-    LaunchedEffect(mediaItem.uri) {
+    LaunchedEffect(mediaItem.uri, retryTrigger) {
         timelineThumbnails = VideoEditorUtils.extractVideoThumbnails(
             context = context,
             videoUri = mediaItem.uri,
             durationMs = totalDurationMs,
-            frameCount = 8
+            frameCount = 8,
+            fallbackPath = mediaItem.path
         )
+    }
+
+    // Safety timeout for loading so it never hangs indefinitely
+    LaunchedEffect(retryTrigger) {
+        delay(12000L)
+        if (isVideoLoading && videoLoadError == null && player.playbackState != Player.STATE_READY) {
+            isVideoLoading = false
+            isVideoBuffering = false
+            videoLoadError = "Video loading timed out. The file format might be unsupported or inaccessible."
+        }
     }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
+                isVideoBuffering = (playbackState == Player.STATE_BUFFERING)
                 if (playbackState == Player.STATE_READY) {
+                    isVideoLoading = false
+                    isVideoBuffering = false
+                    videoLoadError = null
                     val dur = player.duration
                     if (dur > 0 && dur != totalDurationMs) {
                         val oldDur = totalDurationMs
@@ -215,7 +236,28 @@ fun VideoEditorScreen(
                     player.seekTo(activeTrimStartMs)
                     currentPlaybackPositionMs = activeTrimStartMs
                     isPlaying = false
+                    isVideoBuffering = false
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                // If URI failed, attempt fallback to file path
+                if (mediaItem.path.isNotBlank()) {
+                    try {
+                        val file = File(mediaItem.path)
+                        if (file.exists() && file.canRead()) {
+                            val fileUri = Uri.fromFile(file)
+                            if (fileUri != mediaItem.uri) {
+                                player.setMediaItem(ExoMediaItem.fromUri(fileUri))
+                                player.prepare()
+                                return
+                            }
+                        }
+                    } catch (_: Throwable) {}
+                }
+                isVideoLoading = false
+                isVideoBuffering = false
+                videoLoadError = error.message ?: "Failed to load video"
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -427,6 +469,125 @@ fun VideoEditorScreen(
                 .navigationBarsPadding(),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
+            // Top Bar: Back, Revert, and Save
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = {
+                        if (isCropMode) {
+                            cropLeft = cropRectNormalized?.left ?: 0f
+                            cropTop = cropRectNormalized?.top ?: 0f
+                            cropRight = cropRectNormalized?.right ?: 1f
+                            cropBottom = cropRectNormalized?.bottom ?: 1f
+                            isCropMode = false
+                        } else if (hasChanges) {
+                            showDiscardDialog = true
+                        } else {
+                            onNavigateBack()
+                        }
+                    }
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.ChevronLeft,
+                        contentDescription = "Back",
+                        tint = Color.White,
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Revert button
+                    TextButton(
+                        onClick = {
+                            if (hasChanges && !isCropMode) {
+                                pushState(
+                                    VideoEditorHistoryState(
+                                        rotationAngle = 0f,
+                                        cropRectNormalized = null,
+                                        trimStartMs = 0L,
+                                        trimEndMs = initialDuration
+                                    )
+                                )
+                                player.seekTo(0L)
+                                currentPlaybackPositionMs = 0L
+                            }
+                        },
+                        enabled = hasChanges && !isCropMode
+                    ) {
+                        Text(
+                            text = "Revert",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (hasChanges && !isCropMode) Color.White else Color.White.copy(alpha = 0.35f)
+                        )
+                    }
+
+                    // Save button
+                    Button(
+                        onClick = {
+                            if (!hasChanges || isSaving || isCropMode) return@Button
+                            isSaving = true
+                            player.pause()
+                            coroutineScope.launch {
+                                val savedUri = VideoEditorUtils.trimVideo(
+                                    context = context,
+                                    sourceUri = mediaItem.uri,
+                                    originalName = mediaItem.name,
+                                    startMs = activeTrimStartMs,
+                                    endMs = activeTrimEndMs,
+                                    rotationAngle = rotationAngle,
+                                    cropRectNormalized = cropRectNormalized
+                                )
+                                isSaving = false
+                                if (savedUri != null) {
+                                    Toast.makeText(context, "Saved copy to Gallery", Toast.LENGTH_SHORT).show()
+                                    onSaveSuccess(savedUri)
+                                } else {
+                                    Toast.makeText(context, "Failed to save video", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        },
+                        enabled = hasChanges && !isSaving && !isCropMode && videoLoadError == null && !isVideoLoading,
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = ButtonDefaults.buttonElevation(
+                            defaultElevation = 0.dp,
+                            pressedElevation = 0.dp,
+                            focusedElevation = 0.dp,
+                            hoveredElevation = 0.dp,
+                        ),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFA8C7FA),
+                            contentColor = Color(0xFF062E6F),
+                            disabledContainerColor = Color(0xFF1E1E1E),
+                            disabledContentColor = Color.White.copy(alpha = 0.35f)
+                        ),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 9.dp)
+                    ) {
+                        if (isSaving) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                color = Color(0xFF062E6F),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = "Save",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+
             // Main Video Canvas Viewport Area
             Box(
                 modifier = Modifier
@@ -438,42 +599,123 @@ fun VideoEditorScreen(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                // Clipped Video Container Box
-                if (previewGeometry.containerWidth > 0f && previewGeometry.containerHeight > 0f) {
-                    Box(
-                        modifier = Modifier
-                            .width(with(density) { previewGeometry.containerWidth.toDp() })
-                            .height(with(density) { previewGeometry.containerHeight.toDp() })
-                            .clipToBounds(),
-                        contentAlignment = Alignment.Center
+                if (videoLoadError != null) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(24.dp)
                     ) {
-                        // Player View Box inside container
+                        Icon(
+                            imageVector = Icons.Default.BrokenImage,
+                            contentDescription = "Error",
+                            tint = Color(0xFFF28B82),
+                            modifier = Modifier.size(52.dp)
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Unable to load video",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = videoLoadError ?: "The file could not be read or decoded.",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 13.sp,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            FilledTonalButton(
+                                onClick = onNavigateBack,
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = Color(0xFF383A42),
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Text("Back")
+                            }
+                            Button(
+                                onClick = {
+                                    videoLoadError = null
+                                    isVideoLoading = true
+                                    isVideoBuffering = true
+                                    retryTrigger++
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = Color(0xFFA8C7FA),
+                                    contentColor = Color(0xFF062E6F)
+                                )
+                            ) {
+                                Text("Retry")
+                            }
+                        }
+                    }
+                } else if (isVideoLoading && previewGeometry.containerWidth <= 0f) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(36.dp),
+                            color = Color(0xFFA8C7FA),
+                            strokeWidth = 3.dp
+                        )
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Loading video...",
+                            color = Color.White.copy(alpha = 0.7f),
+                            fontSize = 14.sp
+                        )
+                    }
+                } else {
+                    // Clipped Video Container Box
+                    if (previewGeometry.containerWidth > 0f && previewGeometry.containerHeight > 0f) {
                         Box(
                             modifier = Modifier
-                                .wrapContentSize(align = Alignment.Center, unbounded = true)
-                                .requiredWidth(with(density) { previewGeometry.playerWidth.toDp() })
-                                .requiredHeight(with(density) { previewGeometry.playerHeight.toDp() })
-                                .graphicsLayer {
-                                    rotationZ = animatedRotation
-                                    translationX = previewGeometry.translationX
-                                    translationY = previewGeometry.translationY
-                                },
+                                .width(with(density) { previewGeometry.containerWidth.toDp() })
+                                .height(with(density) { previewGeometry.containerHeight.toDp() })
+                                .clipToBounds(),
                             contentAlignment = Alignment.Center
                         ) {
-                            AndroidView(
-                                factory = { ctx ->
-                                    val view = LayoutInflater.from(ctx).inflate(R.layout.item_video_editor_player, null, false) as PlayerView
-                                    view.player = player
-                                    view
-                                },
-                                update = { view ->
-                                    if (view.player != player) {
+                            // Player View Box inside container
+                            Box(
+                                modifier = Modifier
+                                    .wrapContentSize(align = Alignment.Center, unbounded = true)
+                                    .requiredWidth(with(density) { previewGeometry.playerWidth.toDp() })
+                                    .requiredHeight(with(density) { previewGeometry.playerHeight.toDp() })
+                                    .graphicsLayer {
+                                        rotationZ = animatedRotation
+                                        translationX = previewGeometry.translationX
+                                        translationY = previewGeometry.translationY
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        val view = LayoutInflater.from(ctx).inflate(R.layout.item_video_editor_player, null, false) as PlayerView
+                                        view.setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
                                         view.player = player
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
+                                        view
+                                    },
+                                    update = { view ->
+                                        if (view.player != player) {
+                                            view.player = player
+                                        }
+                                    },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
                         }
+                    }
+
+                    if (isVideoBuffering && !isVideoLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(40.dp),
+                            color = Color(0xFFA8C7FA),
+                            strokeWidth = 3.dp
+                        )
                     }
                 }
 
@@ -540,93 +782,73 @@ fun VideoEditorScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        // Action Buttons (Rotate, Crop, Undo, Redo) - Capsule & Circle Row
+                        // Action Buttons: Unified Capsule (Rotate & Crop) + Undo + Redo (Height 44dp, Icons Only)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 20.dp, vertical = 6.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.Center,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            // Rotate Button (Capsule Shape)
+                            // Unified Capsule (Rotate & Crop) - Height 44dp
                             Surface(
-                                onClick = {
-                                    val newAngle = (rotationAngle - 90f) % 360f
-                                    pushState(currentState.copy(rotationAngle = newAngle))
-                                },
                                 shape = CircleShape,
                                 color = Color(0xFF1E1E1E),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
+                                modifier = Modifier.height(44.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxSize()
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.RotateLeft,
-                                        contentDescription = "Rotate",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Rotate",
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
+                                    // Rotate 90
+                                    IconButton(
+                                        onClick = {
+                                            val newAngle = (rotationAngle - 90f) % 360f
+                                            pushState(currentState.copy(rotationAngle = newAngle))
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.RotateLeft,
+                                            contentDescription = "Rotate",
+                                            tint = Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+
+                                    // Crop
+                                    IconButton(
+                                        onClick = {
+                                            player.pause()
+                                            cropLeft = cropRectNormalized?.left ?: 0f
+                                            cropTop = cropRectNormalized?.top ?: 0f
+                                            cropRight = cropRectNormalized?.right ?: 1f
+                                            cropBottom = cropRectNormalized?.bottom ?: 1f
+                                            selectedAspectRatio = "Free"
+                                            isCropMode = true
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Crop,
+                                            contentDescription = "Crop",
+                                            tint = if (cropRectNormalized != null) Color(0xFF8AB4F8) else Color.White,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
                                 }
                             }
 
-                            // Crop Button (Capsule Shape)
-                            Surface(
-                                onClick = {
-                                    player.pause()
-                                    cropLeft = cropRectNormalized?.left ?: 0f
-                                    cropTop = cropRectNormalized?.top ?: 0f
-                                    cropRight = cropRectNormalized?.right ?: 1f
-                                    cropBottom = cropRectNormalized?.bottom ?: 1f
-                                    selectedAspectRatio = "Free"
-                                    isCropMode = true
-                                },
-                                shape = CircleShape,
-                                color = if (cropRectNormalized != null) Color(0xFF2C3E55) else Color(0xFF1E1E1E),
-                                border = if (cropRectNormalized != null) BorderStroke(1.dp, Color(0xFFA8C7FA)) else null,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Crop,
-                                        contentDescription = "Crop",
-                                        tint = if (cropRectNormalized != null) Color(0xFFA8C7FA) else Color.White,
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (cropRectNormalized != null) "Cropped" else "Crop",
-                                        color = if (cropRectNormalized != null) Color(0xFFA8C7FA) else Color.White,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                }
-                            }
+                            Spacer(modifier = Modifier.width(12.dp))
 
-                            // Undo Button (Circle Shape, Height = 50.dp)
+                            // Undo Button (Circle Shape, Height = 44.dp)
                             Surface(
                                 onClick = { undo() },
                                 enabled = canUndo,
                                 shape = CircleShape,
                                 color = Color(0xFF1E1E1E),
-                                modifier = Modifier.size(50.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -636,18 +858,20 @@ fun VideoEditorScreen(
                                         imageVector = CustomIcons.Undo,
                                         contentDescription = "Undo",
                                         tint = if (canUndo) Color.White else Color.White.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
 
-                            // Redo Button (Circle Shape, Height = 50.dp)
+                            Spacer(modifier = Modifier.width(8.dp))
+
+                            // Redo Button (Circle Shape, Height = 44.dp)
                             Surface(
                                 onClick = { redo() },
                                 enabled = canRedo,
                                 shape = CircleShape,
                                 color = Color(0xFF1E1E1E),
-                                modifier = Modifier.size(50.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Box(
                                     contentAlignment = Alignment.Center,
@@ -657,7 +881,7 @@ fun VideoEditorScreen(
                                         imageVector = CustomIcons.Redo,
                                         contentDescription = "Redo",
                                         tint = if (canRedo) Color.White else Color.White.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(24.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -686,87 +910,7 @@ fun VideoEditorScreen(
                             }
                         )
 
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        // Bottom Action Bar (Cancel & Save copy)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 24.dp, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            // Cancel Button
-                            TextButton(
-                                onClick = {
-                                    if (hasChanges) {
-                                        showDiscardDialog = true
-                                    } else {
-                                        onNavigateBack()
-                                    }
-                                },
-                                colors = ButtonDefaults.textButtonColors(
-                                    contentColor = Color.White
-                                )
-                            ) {
-                                Text(
-                                    text = "Cancel",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White
-                                )
-                            }
-
-                            // Save Copy Button
-                            Button(
-                                onClick = {
-                                    if (!hasChanges || isSaving) return@Button
-                                    isSaving = true
-                                    player.pause()
-                                    coroutineScope.launch {
-                                        val savedUri = VideoEditorUtils.trimVideo(
-                                            context = context,
-                                            sourceUri = mediaItem.uri,
-                                            originalName = mediaItem.name,
-                                            startMs = activeTrimStartMs,
-                                            endMs = activeTrimEndMs,
-                                            rotationAngle = rotationAngle,
-                                            cropRectNormalized = cropRectNormalized
-                                        )
-                                        isSaving = false
-                                        if (savedUri != null) {
-                                            Toast.makeText(context, "Saved copy to Gallery", Toast.LENGTH_SHORT).show()
-                                            onSaveSuccess(savedUri)
-                                        } else {
-                                            Toast.makeText(context, "Failed to save video", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                },
-                                enabled = hasChanges && !isSaving,
-                                shape = RoundedCornerShape(22.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFA8C7FA),
-                                    contentColor = Color(0xFF062E6F),
-                                    disabledContainerColor = Color(0xFF1E1E1E),
-                                    disabledContentColor = Color.White.copy(alpha = 0.35f)
-                                ),
-                                contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp)
-                            ) {
-                                if (isSaving) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(18.dp),
-                                        color = Color(0xFF062E6F),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                }
-                                Text(
-                                    text = "Save copy",
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            }
-                        }
+                        Spacer(modifier = Modifier.height(16.dp))
                     }
                 } else {
                     // Crop Mode Controls (Aspect Ratio Chips + Cancel / Done)
@@ -837,7 +981,13 @@ fun VideoEditorScreen(
                                     pushState(currentState.copy(cropRectNormalized = newCropRect))
                                     isCropMode = false
                                 },
-                                shape = RoundedCornerShape(22.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                elevation = ButtonDefaults.buttonElevation(
+                                    defaultElevation = 0.dp,
+                                    pressedElevation = 0.dp,
+                                    focusedElevation = 0.dp,
+                                    hoveredElevation = 0.dp,
+                                ),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = Color(0xFFA8C7FA),
                                     contentColor = Color(0xFF062E6F)
@@ -1399,10 +1549,10 @@ private fun VideoDiscardChangesDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Keep Editing button (Capsule Shape)
+                    // Keep Editing button (Squircle 20dp)
                     Surface(
                         onClick = onKeepEditing,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(20.dp),
                         color = Color(0xFF383A42),
                         modifier = Modifier
                             .weight(1f)
@@ -1418,10 +1568,10 @@ private fun VideoDiscardChangesDialog(
                         }
                     }
 
-                    // Discard button (Capsule Shape)
+                    // Discard button (Squircle 20dp)
                     Surface(
                         onClick = onDiscard,
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(20.dp),
                         color = Color(0xFFA8C7FA),
                         modifier = Modifier
                             .weight(1f)

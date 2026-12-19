@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +21,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -73,6 +75,7 @@ fun MediaGridItem(
     isSelected: Boolean = false,
     showResolutionBadge: Boolean = false,
     roundedCorners: Boolean = true,
+    isFastScrolling: Boolean = false,
     onLongClick: (() -> Unit)? = null,
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
@@ -114,8 +117,8 @@ fun MediaGridItem(
     }
 
     // Crucial: Shared element transitions are only enabled in Day views (<= 4 columns)
-    // to eliminate massive layout coordinate tracking overhead across 100-200 items during Month/Year zoom scroll
-    if (columnCount <= 4 && sharedTransitionScope != null && animatedVisibilityScope != null && !isSelectionMode) {
+    // and disabled during active fast-scrubbing to eliminate layout coordinate tracking overhead
+    if (!isFastScrolling && columnCount <= 4 && sharedTransitionScope != null && animatedVisibilityScope != null && !isSelectionMode) {
         with(sharedTransitionScope) {
             boxModifier = boxModifier.sharedElement(
                 sharedContentState = rememberSharedContentState(key = "media_${item.id}"),
@@ -138,37 +141,39 @@ fun MediaGridItem(
         else -> 384                // Large view
     }
 
-    val imageRequest = remember(item.uri, targetThumbnailPx) {
-        ImageRequest.Builder(context)
-            .data(item.uri)
-            .size(targetThumbnailPx)
-            .precision(Precision.INEXACT)
-            .bitmapConfig(
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    Bitmap.Config.HARDWARE
-                } else {
-                    Bitmap.Config.RGB_565
-                }
-            )
-            .crossfade(false)
-            .memoryCachePolicy(CachePolicy.ENABLED)
-            .diskCachePolicy(CachePolicy.ENABLED)
-            .build()
-    }
-
     Box(
         modifier = boxModifier.combinedClickable(
             onClick = onClick,
             onLongClick = onLongClick
         )
     ) {
-        // High-Speed Ultra-Smooth Grid Thumbnail Request
-        AsyncImage(
-            model = imageRequest,
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
+        if (!isFastScrolling) {
+            val imageRequest = remember(item.uri, targetThumbnailPx) {
+                ImageRequest.Builder(context)
+                    .data(item.uri)
+                    .size(targetThumbnailPx)
+                    .precision(Precision.INEXACT)
+                    .bitmapConfig(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            Bitmap.Config.HARDWARE
+                        } else {
+                            Bitmap.Config.RGB_565
+                        }
+                    )
+                    .crossfade(false)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
+
+            // High-Speed Ultra-Smooth Grid Thumbnail Request
+            AsyncImage(
+                model = imageRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        }
 
         // Dim overlay when selected in selection mode
         if (isSelectionMode && isSelected) {
@@ -218,12 +223,12 @@ fun MediaGridItem(
             }
         }
 
-        // Overlays and badges are only shown on larger zoom levels (columns <= 4)
-        if (columnCount <= 4 && !isSelectionMode) {
+        // Overlays and badges are only shown on larger zoom levels (columns <= 4) and when not fast-scrubbing
+        if (!isFastScrolling && columnCount <= 4 && !isSelectionMode) {
             val badge = item.resolutionBadge
 
             // Gradient overlay for text legibility
-            if (item.isVideo || (showResolutionBadge && badge != ResolutionBadge.NONE)) {
+            if (item.isVideo || item.isFavorite || (showResolutionBadge && badge != ResolutionBadge.NONE)) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -244,7 +249,7 @@ fun MediaGridItem(
                 )
             }
 
-            // Bottom Video Badge with Play icon and Duration in a compact capsule
+            // Bottom-Left Video Badge with Play icon and Duration in a compact capsule
             if (item.isVideo) {
                 Surface(
                     shape = CircleShape,
@@ -252,7 +257,7 @@ fun MediaGridItem(
                     contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
                     shadowElevation = if (isDark) 0.dp else 2.dp,
                     modifier = Modifier
-                        .align(Alignment.BottomStart)
+                        .align(AbsoluteAlignment.BottomLeft)
                         .padding(if (columnCount == 4) 3.dp else 4.dp)
                 ) {
                     Row(
@@ -278,27 +283,77 @@ fun MediaGridItem(
                     }
                 }
             }
-        } else if (columnCount == 7 && item.isVideo && !isSelectionMode) {
-            // Minimal video icon capsule for month view
-            Surface(
-                shape = CircleShape,
-                color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
-                contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                shadowElevation = if (isDark) 0.dp else 1.dp,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(1.5.dp)
-            ) {
-                Box(
-                    modifier = Modifier.padding(1.5.dp),
-                    contentAlignment = Alignment.Center
+
+            // Bottom-Right Favorite Heart Badge (for both photos and videos)
+            if (item.isFavorite) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    shadowElevation = if (isDark) 0.dp else 2.dp,
+                    modifier = Modifier
+                        .align(AbsoluteAlignment.BottomRight)
+                        .padding(if (columnCount == 4) 3.dp else 4.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.PlayArrow,
-                        contentDescription = null,
-                        tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(7.dp)
-                    )
+                    Box(
+                        modifier = Modifier.padding(if (columnCount == 4) 3.dp else 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "Favorite",
+                            tint = Color.Red,
+                            modifier = Modifier.size(if (columnCount == 4) 9.dp else 11.dp)
+                        )
+                    }
+                }
+            }
+        } else if (!isFastScrolling && columnCount == 7 && !isSelectionMode) {
+            // Minimal video icon capsule for month view
+            if (item.isVideo) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .align(AbsoluteAlignment.BottomLeft)
+                        .padding(1.5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(1.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.PlayArrow,
+                            contentDescription = null,
+                            tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(7.dp)
+                        )
+                    }
+                }
+            }
+
+            // Minimal favorite heart badge for month view
+            if (item.isFavorite) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                    shadowElevation = if (isDark) 0.dp else 1.dp,
+                    modifier = Modifier
+                        .align(AbsoluteAlignment.BottomRight)
+                        .padding(1.5.dp)
+                ) {
+                    Box(
+                        modifier = Modifier.padding(1.5.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Favorite,
+                            contentDescription = "Favorite",
+                            tint = Color.Red,
+                            modifier = Modifier.size(7.dp)
+                        )
+                    }
                 }
             }
         }

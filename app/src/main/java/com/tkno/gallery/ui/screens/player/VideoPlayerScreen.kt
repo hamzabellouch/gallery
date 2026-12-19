@@ -2,9 +2,12 @@ package com.tkno.gallery.ui.screens.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.media.MediaMetadataRetriever
@@ -13,16 +16,22 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.Surface
 import android.view.SurfaceView
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import kotlin.OptIn
 import androidx.compose.animation.*
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
@@ -45,9 +54,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -55,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -72,10 +86,14 @@ import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.tkno.gallery.R
+import com.tkno.gallery.data.repository.SettingsManager
+import com.tkno.gallery.util.PipUtils
 import com.tkno.gallery.theme.TaskbarActivePrimaryDark
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.ScrubberThumb
 import com.tkno.gallery.util.FormatUtils
 import com.tkno.gallery.util.VideoEngineManager
+import com.tkno.gallery.util.VideoFrameCaptureUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -92,76 +110,6 @@ private fun Context.findActivity(): Activity? {
     return null
 }
 
-private fun enterPictureInPictureMode(context: Context, videoWidth: Int = 0, videoHeight: Int = 0) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val activity = context.findActivity() ?: return
-        val builder = PictureInPictureParams.Builder()
-        if (videoWidth > 0 && videoHeight > 0) {
-            val aspectRatio = Rational(videoWidth, videoHeight)
-            val floatRatio = aspectRatio.toFloat()
-            if (floatRatio in 0.418f..2.39f) {
-                builder.setAspectRatio(aspectRatio)
-            }
-        }
-        try {
-            activity.enterPictureInPictureMode(builder.build())
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-}
-
-private suspend fun captureAndSaveVideoFrame(
-    context: Context,
-    videoUri: Uri,
-    currentPositionMs: Long
-): Boolean = withContext(Dispatchers.IO) {
-    var retriever: MediaMetadataRetriever? = null
-    try {
-        retriever = MediaMetadataRetriever()
-        retriever.setDataSource(context, videoUri)
-        val timeUs = currentPositionMs.coerceAtLeast(0L) * 1000L
-
-        var bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-        if (bitmap == null) {
-            bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        }
-        if (bitmap == null) return@withContext false
-
-        val filename = "FRAME_${System.currentTimeMillis()}.jpg"
-        val contentValues = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Gallery")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-        }
-
-        val resolver = context.contentResolver
-        val imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues) ?: return@withContext false
-
-        resolver.openOutputStream(imageUri)?.use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            contentValues.clear()
-            contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(imageUri, contentValues, null, null)
-        }
-        true
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
-    } finally {
-        try {
-            retriever?.release()
-        } catch (_: Exception) {}
-    }
-}
-
-
 private enum class GestureFeedbackType {
     NONE, BRIGHTNESS, VOLUME
 }
@@ -177,7 +125,8 @@ fun VideoPlayerScreen(
     onSwipeUp: () -> Unit = {},
     onNextClick: (() -> Unit)? = null,
     onPreviousClick: (() -> Unit)? = null,
-    captureFrameTrigger: Int = 0
+    captureFrameTrigger: Int = 0,
+    isLooping: Boolean = true
 ) {
     // Intercept system back button & system back swipe gesture reliably
     BackHandler {
@@ -187,6 +136,7 @@ fun VideoPlayerScreen(
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     var isCapturingFrame by remember { mutableStateOf(false) }
+    var currentSurfaceView by remember { mutableStateOf<View?>(null) }
 
     val activity = remember(context) { context.findActivity() as? ComponentActivity }
     var isInPipMode by remember {
@@ -213,7 +163,6 @@ fun VideoPlayerScreen(
 
 
     var isPlaying by remember { mutableStateOf(true) }
-    var isLooping by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
     var playbackError by remember { mutableStateOf<String?>(null) }
     var currentPositionMs by remember { mutableLongStateOf(0L) }
@@ -225,15 +174,51 @@ fun VideoPlayerScreen(
     var isFirstFrameRendered by remember { mutableStateOf(false) }
     val primaryAccent = MaterialTheme.colorScheme.primary
 
+    val seekSeconds by SettingsManager.videoSeekDuration.collectAsState()
+    val seekMs = seekSeconds * 1000L
+
+    val forwardIcon = when (seekSeconds) {
+        5 -> CustomIcons.Forward5
+        30 -> CustomIcons.Forward30
+        else -> CustomIcons.Forward10
+    }
+
+    val replayIcon = when (seekSeconds) {
+        5 -> CustomIcons.Replay5
+        30 -> CustomIcons.Replay30
+        else -> CustomIcons.Replay10
+    }
+
     // Visual Feedback States for Volume & Brightness Gestures
     var activeGestureFeedback by remember { mutableStateOf(GestureFeedbackType.NONE) }
     var gestureFeedbackValue by remember { mutableFloatStateOf(0f) }
     var gestureDismissJob by remember { mutableStateOf<Job?>(null) }
 
+    val useClassicViewerBar by SettingsManager.classicViewerBar.collectAsState()
+    val scrubberShape by SettingsManager.videoScrubberShape.collectAsState()
+    val wideVideoProgressBar by SettingsManager.wideVideoProgressBar.collectAsState()
+
+    val gestureBottomPadding by animateDpAsState(
+        targetValue = if (showControls) {
+            if (useClassicViewerBar) 68.dp else 78.dp
+        } else {
+            24.dp
+        },
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "gestureBottomPadding"
+    )
+
     LaunchedEffect(captureFrameTrigger) {
         if (captureFrameTrigger > 0 && !isCapturingFrame) {
             isCapturingFrame = true
-            val success = captureAndSaveVideoFrame(context, videoUri, currentPositionMs)
+            val success = VideoFrameCaptureUtils.captureAndSave(
+                context = context,
+                videoUri = videoUri,
+                currentPositionMs = currentPositionMs,
+                surfaceView = currentSurfaceView,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight
+            )
             isCapturingFrame = false
             if (success) {
                 Toast.makeText(context, "Frame saved to gallery successfully", Toast.LENGTH_SHORT).show()
@@ -321,6 +306,46 @@ fun VideoPlayerScreen(
         }
     }
 
+    DisposableEffect(context, exoPlayer) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action == PipUtils.ACTION_PIP_CONTROL) {
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                                exoPlayer.seekTo(0)
+                            }
+                            exoPlayer.play()
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter(PipUtils.ACTION_PIP_CONTROL)
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            onDispose {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (_: Exception) {}
+                PipUtils.disableAutoPip(context)
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    LaunchedEffect(isPlaying, videoWidth, videoHeight) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PipUtils.updatePipParams(context, isPlaying, videoWidth, videoHeight)
+        }
+    }
+
     // Progress ticker: Polled only when controls are active to eliminate UI recomposition during fullscreen playback
     LaunchedEffect(isPlaying, showControls) {
         if (!showControls) return@LaunchedEffect
@@ -355,18 +380,18 @@ fun VideoPlayerScreen(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
+            .clipToBounds()
     ) {
         PlayerGestureController(
             onSingleTap = {
                 onTap()
             },
             onDoubleTapLeft = {
-                val newPos = (exoPlayer.currentPosition - 10000).coerceAtLeast(0)
+                val newPos = (exoPlayer.currentPosition - seekMs).coerceAtLeast(0)
                 exoPlayer.seekTo(newPos)
             },
             onDoubleTapRight = {
-                val newPos = (exoPlayer.currentPosition + 10000).coerceAtMost(exoPlayer.duration)
+                val newPos = (exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration)
                 exoPlayer.seekTo(newPos)
             },
             onVolumeChange = { volFraction ->
@@ -393,25 +418,32 @@ fun VideoPlayerScreen(
         ) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    (LayoutInflater.from(ctx).inflate(R.layout.view_video_player, null, false) as PlayerView).apply {
                         player = exoPlayer
                         useController = false
                         keepScreenOn = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        setShutterBackgroundColor(if (isDark) android.graphics.Color.BLACK else android.graphics.Color.TRANSPARENT)
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setOnTouchListener { _, _ -> false }
 
                         val videoSurface = videoSurfaceView
-                        if (videoSurface is SurfaceView) {
-                            videoSurface.holder.setKeepScreenOn(true)
-                            videoSurface.setZOrderOnTop(false)
+                        if (videoSurface != null) {
+                            currentSurfaceView = videoSurface
+                            if (videoSurface is SurfaceView) {
+                                videoSurface.holder.setKeepScreenOn(true)
+                            }
                         }
                     }
                 },
                 update = { playerView ->
                     if (playerView.player != exoPlayer) {
                         playerView.player = exoPlayer
+                    }
+                    val videoSurface = playerView.videoSurfaceView
+                    if (videoSurface != null && currentSurfaceView != videoSurface) {
+                        currentSurfaceView = videoSurface
                     }
                 },
                 modifier = Modifier.fillMaxSize()
@@ -420,10 +452,15 @@ fun VideoPlayerScreen(
 
         // Mask initial surface & decoder initialization until the first frame is actually rendered
         if (!isFirstFrameRendered) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(videoUri)
+                    .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
+                    .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -462,6 +499,8 @@ fun VideoPlayerScreen(
                         exoPlayer.prepare()
                         exoPlayer.play()
                     },
+                    shape = RoundedCornerShape(20.dp),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = primaryAccent)
                 ) {
                     Icon(Icons.Default.Refresh, contentDescription = null)
@@ -488,23 +527,25 @@ fun VideoPlayerScreen(
                 ) {
                     if (isDark) {
                         // Original Dark Mode: Clean White Icons on Pure Black background
-                        if (onPreviousClick != null) {
-                            IconButton(onClick = { onPreviousClick() }) {
-                                Icon(
-                                    imageVector = CustomIcons.SkipPrevious,
-                                    contentDescription = "Previous Video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
+                        val hasPrev = onPreviousClick != null
+                        IconButton(
+                            onClick = { onPreviousClick?.invoke() },
+                            enabled = hasPrev
+                        ) {
+                            Icon(
+                                imageVector = CustomIcons.SkipPrevious,
+                                contentDescription = "Previous Video",
+                                tint = if (hasPrev) Color.White else Color.White.copy(alpha = 0.32f),
+                                modifier = Modifier.size(36.dp)
+                            )
                         }
 
                         IconButton(onClick = {
-                            exoPlayer.seekTo((exoPlayer.currentPosition - 10000).coerceAtLeast(0))
+                            exoPlayer.seekTo((exoPlayer.currentPosition - seekMs).coerceAtLeast(0))
                         }) {
                             Icon(
-                                imageVector = CustomIcons.Replay10,
-                                contentDescription = "-10s",
+                                imageVector = replayIcon,
+                                contentDescription = "-${seekSeconds}s",
                                 tint = Color.White,
                                 modifier = Modifier.size(36.dp)
                             )
@@ -533,43 +574,47 @@ fun VideoPlayerScreen(
                         }
 
                         IconButton(onClick = {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + 10000).coerceAtMost(exoPlayer.duration))
+                            exoPlayer.seekTo((exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration))
                         }) {
                             Icon(
-                                imageVector = CustomIcons.Forward10,
-                                contentDescription = "+10s",
+                                imageVector = forwardIcon,
+                                contentDescription = "+${seekSeconds}s",
                                 tint = Color.White,
                                 modifier = Modifier.size(36.dp)
                             )
                         }
 
-                        if (onNextClick != null) {
-                            IconButton(onClick = { onNextClick() }) {
-                                Icon(
-                                    imageVector = CustomIcons.SkipNext,
-                                    contentDescription = "Next Video",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                            }
+                        val hasNext = onNextClick != null
+                        IconButton(
+                            onClick = { onNextClick?.invoke() },
+                            enabled = hasNext
+                        ) {
+                            Icon(
+                                imageVector = CustomIcons.SkipNext,
+                                contentDescription = "Next Video",
+                                tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.32f),
+                                modifier = Modifier.size(36.dp)
+                            )
                         }
                     } else {
                         // Light Mode: Clear translucent pills for contrast against light frames
-                        if (onPreviousClick != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.75f),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier.size(46.dp)
+                        val hasPrev = onPreviousClick != null
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasPrev) MaterialTheme.colorScheme.background.copy(alpha = 0.75f) else MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            shadowElevation = if (hasPrev) 4.dp else 0.dp,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onPreviousClick?.invoke() },
+                                enabled = hasPrev
                             ) {
-                                IconButton(onClick = { onPreviousClick() }) {
-                                    Icon(
-                                        imageVector = CustomIcons.SkipPrevious,
-                                        contentDescription = "Previous Video",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = CustomIcons.SkipPrevious,
+                                    contentDescription = "Previous Video",
+                                    tint = if (hasPrev) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+                                    modifier = Modifier.size(28.dp)
+                                )
                             }
                         }
 
@@ -580,11 +625,11 @@ fun VideoPlayerScreen(
                             modifier = Modifier.size(46.dp)
                         ) {
                             IconButton(onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition - 10000).coerceAtLeast(0))
+                                exoPlayer.seekTo((exoPlayer.currentPosition - seekMs).coerceAtLeast(0))
                             }) {
                                 Icon(
-                                    imageVector = CustomIcons.Replay10,
-                                    contentDescription = "-10s",
+                                    imageVector = replayIcon,
+                                    contentDescription = "-${seekSeconds}s",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(28.dp)
                                 )
@@ -627,32 +672,34 @@ fun VideoPlayerScreen(
                             modifier = Modifier.size(46.dp)
                         ) {
                             IconButton(onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + 10000).coerceAtMost(exoPlayer.duration))
+                                exoPlayer.seekTo((exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration))
                             }) {
                                 Icon(
-                                    imageVector = CustomIcons.Forward10,
-                                    contentDescription = "+10s",
+                                    imageVector = forwardIcon,
+                                    contentDescription = "+${seekSeconds}s",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(28.dp)
                                 )
                             }
                         }
 
-                        if (onNextClick != null) {
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.75f),
-                                shadowElevation = 4.dp,
-                                modifier = Modifier.size(46.dp)
+                        val hasNext = onNextClick != null
+                        Surface(
+                            shape = CircleShape,
+                            color = if (hasNext) MaterialTheme.colorScheme.background.copy(alpha = 0.75f) else MaterialTheme.colorScheme.background.copy(alpha = 0.35f),
+                            shadowElevation = if (hasNext) 4.dp else 0.dp,
+                            modifier = Modifier.size(46.dp)
+                        ) {
+                            IconButton(
+                                onClick = { onNextClick?.invoke() },
+                                enabled = hasNext
                             ) {
-                                IconButton(onClick = { onNextClick() }) {
-                                    Icon(
-                                        imageVector = CustomIcons.SkipNext,
-                                        contentDescription = "Next Video",
-                                        tint = MaterialTheme.colorScheme.onSurface,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                }
+                                Icon(
+                                    imageVector = CustomIcons.SkipNext,
+                                    contentDescription = "Next Video",
+                                    tint = if (hasNext) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+                                    modifier = Modifier.size(28.dp)
+                                )
                             }
                         }
                     }
@@ -666,10 +713,12 @@ fun VideoPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .align(Alignment.BottomCenter)
-                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 88.dp)
+                        .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 98.dp)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 2.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -682,18 +731,20 @@ fun VideoPlayerScreen(
                         Row(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            TextButton(
-                                onClick = {
-                                    playbackSpeed = when (playbackSpeed) {
-                                        1.0f -> 1.25f
-                                        1.25f -> 1.5f
-                                        1.5f -> 2.0f
-                                        2.0f -> 0.5f
-                                        else -> 1.0f
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        playbackSpeed = when (playbackSpeed) {
+                                            1.0f -> 1.25f
+                                            1.25f -> 1.5f
+                                            1.5f -> 2.0f
+                                            2.0f -> 0.5f
+                                            else -> 1.0f
+                                        }
+                                        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
                                     }
-                                    exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
-                                },
-                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
                             ) {
                                 Text(
                                     text = "${playbackSpeed}x",
@@ -702,68 +753,59 @@ fun VideoPlayerScreen(
                                     fontSize = 13.sp
                                 )
                             }
-
-                            // Loop Video Toggle Button
-                            IconButton(
-                                onClick = {
-                                    isLooping = !isLooping
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = CustomIcons.Repeat,
-                                    contentDescription = "Loop Video",
-                                    tint = if (isLooping) primaryAccent else timeTextColor,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                IconButton(
-                                    onClick = {
-                                        enterPictureInPictureMode(context, videoWidth, videoHeight)
-                                    }
-                                ) {
-                                    Icon(
-                                        imageVector = CustomIcons.PictureInPicture,
-                                        contentDescription = "Picture in Picture",
-                                        tint = timeTextColor,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                }
-                            }
                         }
                     }
 
+                    val sliderValue = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f
+                    val sliderState = remember { androidx.compose.material3.SliderState(value = sliderValue) }
+                    sliderState.value = sliderValue
                     Slider(
-                        value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                        state = sliderState,
                         onValueChange = { fraction ->
                             val newPosition = (fraction * durationMs).toLong()
                             exoPlayer.seekTo(newPosition)
                             currentPositionMs = newPosition
                         },
                         thumb = {
-                            SliderDefaults.Thumb(
-                                interactionSource = remember { MutableInteractionSource() },
-                                thumbSize = DpSize(12.dp, 12.dp),
-                                colors = SliderDefaults.colors(thumbColor = primaryAccent)
+                            ScrubberThumb(
+                                shape = scrubberShape,
+                                color = primaryAccent,
+                                size = if (wideVideoProgressBar) 12.dp else 14.dp
+                            )
+                        },
+                        track = { sliderState ->
+                            SliderDefaults.Track(
+                                sliderState = sliderState,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = primaryAccent,
+                                    activeTrackColor = primaryAccent,
+                                    inactiveTrackColor = inactiveTrackColor
+                                ),
+                                modifier = if (wideVideoProgressBar) Modifier else Modifier.height(4.dp)
                             )
                         },
                         colors = SliderDefaults.colors(
                             thumbColor = primaryAccent,
                             activeTrackColor = primaryAccent,
                             inactiveTrackColor = inactiveTrackColor
-                        )
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
                     )
                 }
             }
         }
 
-        // Centered Modern Capsule for Volume & Brightness Indicator
+        // Bottom-Aligned Companion Capsule for Volume & Brightness Feedback (matching bottom action bar size & styling)
         AnimatedVisibility(
             visible = activeGestureFeedback != GestureFeedbackType.NONE && !isInPipMode,
-            enter = fadeIn(animationSpec = tween(150)) + scaleIn(initialScale = 0.88f, animationSpec = tween(150)),
-            exit = fadeOut(animationSpec = tween(280)) + scaleOut(targetScale = 0.88f, animationSpec = tween(280)),
-            modifier = Modifier.align(Alignment.Center)
+            enter = fadeIn(animationSpec = tween(150)) + slideInVertically(initialOffsetY = { it / 2 }, animationSpec = tween(150)),
+            exit = fadeOut(animationSpec = tween(220)) + slideOutVertically(targetOffsetY = { it / 2 }, animationSpec = tween(220)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(bottom = gestureBottomPadding)
         ) {
             val capsuleBg = if (isDark) {
                 MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f)
@@ -774,16 +816,18 @@ fun VideoPlayerScreen(
             val capsuleElevation = if (isDark) 0.dp else 4.dp
 
             Surface(
-                shape = RoundedCornerShape(32.dp),
+                shape = CircleShape,
                 color = capsuleBg,
                 contentColor = capsuleContent,
                 shadowElevation = capsuleElevation,
-                border = if (isDark) BorderStroke(1.dp, Color.White.copy(alpha = 0.12f)) else null
+                modifier = Modifier.height(44.dp)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 14.dp),
+                    modifier = Modifier
+                        .height(44.dp)
+                        .padding(horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     val icon = when (activeGestureFeedback) {
                         GestureFeedbackType.BRIGHTNESS -> when {
@@ -803,14 +847,14 @@ fun VideoPlayerScreen(
                         imageVector = icon,
                         contentDescription = null,
                         tint = capsuleContent,
-                        modifier = Modifier.size(24.dp)
+                        modifier = Modifier.size(22.dp)
                     )
 
                     // Track / Progress bar
                     Box(
                         modifier = Modifier
-                            .width(105.dp)
-                            .height(6.dp)
+                            .width(96.dp)
+                            .height(4.dp)
                             .clip(CircleShape)
                             .background(capsuleContent.copy(alpha = 0.22f))
                     ) {
@@ -827,8 +871,8 @@ fun VideoPlayerScreen(
                     Text(
                         text = "${(gestureFeedbackValue * 100).toInt()}%",
                         color = capsuleContent,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
                         modifier = Modifier.width(36.dp)
                     )
                 }

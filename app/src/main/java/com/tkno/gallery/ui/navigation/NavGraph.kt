@@ -18,7 +18,9 @@ import com.tkno.gallery.data.model.Album
 import com.tkno.gallery.data.model.MediaItem
 import com.tkno.gallery.data.repository.FavoritesManager
 import com.tkno.gallery.data.repository.MediaStoreRepository
+import com.tkno.gallery.ui.page.AppUpdater
 import com.tkno.gallery.ui.page.settings.about.UpdatePage
+import com.tkno.gallery.util.UpdateNotificationHelper
 import com.tkno.gallery.ui.screens.editor.PhotoEditorScreen
 import com.tkno.gallery.ui.screens.editor.VideoEditorScreen
 import com.tkno.gallery.ui.screens.home.HomeScreen
@@ -26,12 +28,25 @@ import com.tkno.gallery.ui.screens.menu.*
 import com.tkno.gallery.ui.screens.player.ShortsPlayerScreen
 import com.tkno.gallery.ui.screens.trash.TrashScreen
 import com.tkno.gallery.ui.screens.viewer.MediaPagerScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.provider.MediaStore
 import androidx.compose.ui.platform.LocalContext
 import com.tkno.gallery.util.MediaIntentResolver
+
+private fun Context.findActivity(): Activity? {
+    var current = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        current = current.baseContext
+    }
+    return null
+}
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -54,13 +69,31 @@ fun NavGraph(
     var activeMediaList by remember { mutableStateOf<List<MediaItem>>(emptyList()) }
     var activeInitialIndex by remember { mutableIntStateOf(0) }
     var focusedMediaId by remember { mutableStateOf<Long?>(null) }
-    var selectedAlbumItem by remember { mutableStateOf<Album?>(null) }
     var editingMediaItem by remember { mutableStateOf<MediaItem?>(null) }
     var isExternalViewerMode by remember { mutableStateOf(false) }
+    var triggerAutoUpdate by remember { mutableStateOf(false) }
 
-    // Handle Incoming Intent (ACTION_VIEW, ACTION_SEND, ACTION_SEND_MULTIPLE, ACTION_REVIEW, etc.)
+    AppUpdater()
+
+    // Handle Incoming Intent (Notification deep link & ACTION_VIEW, ACTION_SEND, etc.)
     LaunchedEffect(incomingIntent) {
         val intent = incomingIntent ?: return@LaunchedEffect
+        val navTarget = intent.getStringExtra(UpdateNotificationHelper.EXTRA_NAVIGATE_TO)
+        if (navTarget == UpdateNotificationHelper.NAV_TARGET_AUTO_UPDATE) {
+            triggerAutoUpdate = intent.getBooleanExtra(UpdateNotificationHelper.EXTRA_TRIGGER_UPDATE, false)
+            runCatching {
+                while (navController.currentBackStackEntry == null) {
+                    delay(30)
+                }
+                if (navController.currentDestination?.route != "update") {
+                    navController.navigate("update") {
+                        launchSingleTop = true
+                    }
+                }
+            }
+            onIntentConsumed()
+            return@LaunchedEffect
+        }
         if (!MediaIntentResolver.isMediaIntent(intent)) return@LaunchedEffect
 
         val resolvedList = MediaIntentResolver.resolveMediaItemsFromIntent(context, intent)
@@ -118,6 +151,7 @@ fun NavGraph(
                     onNavigateToRoute = { route ->
                         scope.launch {
                             drawerState.close()
+                            delay(50)
                             if (currentRoute != route) {
                                 navController.navigate(route) {
                                     launchSingleTop = true
@@ -162,9 +196,8 @@ fun NavGraph(
                             activeInitialIndex = videoOnlyList.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
                             navController.navigate("shorts_player")
                         },
-                        onAlbumClick = { album ->
-                            selectedAlbumItem = album
-                            navController.navigate("album_detail")
+                        onAlbumClick = {
+                            focusedMediaId = null
                         },
                         onNavigateToRoute = { route ->
                             navController.navigate(route)
@@ -175,56 +208,8 @@ fun NavGraph(
                         onAddFavorites = { uris ->
                             favoritesManager.addFavorites(uris)
                         },
-                        sharedTransitionScope = this@SharedTransitionLayout,
-                        animatedVisibilityScope = this@composable
-                    )
-                }
-
-                composable(
-                    route = "album_detail",
-                    exitTransition = {
-                        fadeOut(tween(300, easing = FastOutSlowInEasing))
-                    },
-                    popEnterTransition = {
-                        fadeIn(tween(300, easing = FastOutSlowInEasing))
-                    }
-                ) {
-                    val album = selectedAlbumItem
-                    val albumMedia = remember(album, mediaItemsWithFavorites) {
-                        if (album != null) {
-                            mediaItemsWithFavorites.filter {
-                                "${it.volumeName}_${it.bucketId}" == album.id || it.bucketId == album.id || (album.id.isBlank() && it.albumName == album.name)
-                            }
-                        } else emptyList()
-                    }
-
-                    HomeScreen(
-                        mediaItems = albumMedia,
-                        albums = emptyList(),
-                        focusedMediaId = focusedMediaId,
-                        onItemClick = { item, list ->
-                            isExternalViewerMode = false
-                            activeMediaList = list
-                            focusedMediaId = item.id
-                            activeInitialIndex = list.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                            navController.navigate("media_pager")
-                        },
-                        onVideoShortsClick = { item, list ->
-                            isExternalViewerMode = false
-                            val videoOnlyList = list.filter { it.isVideo }
-                            activeMediaList = videoOnlyList
-                            focusedMediaId = item.id
-                            activeInitialIndex = videoOnlyList.indexOfFirst { it.id == item.id }.coerceAtLeast(0)
-                            navController.navigate("shorts_player")
-                        },
-                        onNavigateToRoute = { route ->
-                            navController.navigate(route)
-                        },
-                        onOpenDrawer = {
-                            scope.launch { drawerState.open() }
-                        },
-                        onAddFavorites = { uris ->
-                            favoritesManager.addFavorites(uris)
+                        onToggleFavorites = { uris ->
+                            favoritesManager.toggleFavorites(uris)
                         },
                         sharedTransitionScope = this@SharedTransitionLayout,
                         animatedVisibilityScope = this@composable
@@ -249,11 +234,12 @@ fun NavGraph(
                     MediaPagerScreen(
                         mediaItems = updatedActiveMediaList,
                         initialIndex = activeInitialIndex,
+                        isExternalViewerMode = isExternalViewerMode,
                         onBackClick = {
                             if (isExternalViewerMode) {
-                                (context as? android.app.Activity)?.finishAndRemoveTask()
+                                context.findActivity()?.finish()
                             } else if (!navController.popBackStack()) {
-                                (context as? android.app.Activity)?.finish()
+                                context.findActivity()?.finish()
                             }
                         },
                         onCurrentItemChanged = { item ->
@@ -266,7 +252,11 @@ fun NavGraph(
                             val updatedList = activeMediaList.filter { it.id != mediaItem.id }
                             activeMediaList = updatedList
                             if (updatedList.isEmpty()) {
-                                navController.popBackStack()
+                                if (isExternalViewerMode) {
+                                    context.findActivity()?.finish()
+                                } else {
+                                    navController.popBackStack()
+                                }
                             }
                         },
                         onEditClick = { mediaItem ->
@@ -462,7 +452,8 @@ fun NavGraph(
                 composable("update") {
                     UpdatePage(
                         onNavigateBack = { navController.popBackStack() },
-                        triggerUpdate = false
+                        triggerUpdate = triggerAutoUpdate,
+                        onTriggerConsumed = { triggerAutoUpdate = false },
                     )
                 }
 

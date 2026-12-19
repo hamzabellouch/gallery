@@ -94,14 +94,17 @@ fun OnboardingScreen(
             ) { page ->
                 when (page) {
                     0 -> WelcomePage(
+                        isActive = pagerState.currentPage == 0,
                         onBgText = onBgText,
                         subtitleText = subtitleText
                     )
                     1 -> FeaturesPage(
+                        isActive = pagerState.currentPage == 1,
                         onBgText = onBgText,
                         subtitleText = subtitleText
                     )
                     2 -> LevelUpPage(
+                        isActive = pagerState.currentPage == 2,
                         onBgText = onBgText,
                         subtitleText = subtitleText
                     )
@@ -134,7 +137,8 @@ fun OnboardingScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .height(40.dp),
-                                shape = RoundedCornerShape(50),
+                                shape = RoundedCornerShape(20.dp),
+                                elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = buttonPrimary,
                                     contentColor = buttonText
@@ -164,7 +168,8 @@ fun OnboardingScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(40.dp),
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(20.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         contentColor = buttonPrimary
                                     ),
@@ -186,7 +191,8 @@ fun OnboardingScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(40.dp),
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(20.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = buttonPrimary,
                                         contentColor = buttonText
@@ -213,7 +219,8 @@ fun OnboardingScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(40.dp),
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(20.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.outlinedButtonColors(
                                         contentColor = subtitleText
                                     ),
@@ -231,7 +238,8 @@ fun OnboardingScreen(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(40.dp),
-                                    shape = RoundedCornerShape(50),
+                                    shape = RoundedCornerShape(20.dp),
+                                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = buttonPrimary,
                                         contentColor = buttonText
@@ -294,6 +302,7 @@ fun OnboardingScreen(
  */
 @Composable
 private fun WelcomePage(
+    isActive: Boolean,
     onBgText: Color,
     subtitleText: Color
 ) {
@@ -312,6 +321,7 @@ private fun WelcomePage(
             contentAlignment = Alignment.Center
         ) {
             WelcomeIllustration(
+                isActive = isActive,
                 modifier = Modifier.fillMaxWidth()
             )
         }
@@ -373,6 +383,7 @@ private fun WelcomePage(
  */
 @Composable
 private fun FeaturesPage(
+    isActive: Boolean,
     onBgText: Color,
     subtitleText: Color
 ) {
@@ -392,6 +403,7 @@ private fun FeaturesPage(
             contentAlignment = Alignment.Center
         ) {
             FeaturesIllustration(
+                isActive = isActive,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp)
@@ -455,6 +467,7 @@ private fun FeaturesPage(
  */
 @Composable
 private fun LevelUpPage(
+    isActive: Boolean,
     onBgText: Color,
     subtitleText: Color
 ) {
@@ -474,6 +487,7 @@ private fun LevelUpPage(
             contentAlignment = Alignment.Center
         ) {
             LevelUpIllustration(
+                isActive = isActive,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(280.dp)

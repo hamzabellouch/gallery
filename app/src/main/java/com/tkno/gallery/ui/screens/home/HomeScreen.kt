@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -46,16 +47,21 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import com.tkno.gallery.R
 import com.tkno.gallery.data.model.Album
 import com.tkno.gallery.data.model.MediaItem
+import com.tkno.gallery.data.repository.SettingsManager
 import com.tkno.gallery.ui.components.AutoAwesomeMosaicIcon
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.GalleryDropdownMenu
 import com.tkno.gallery.ui.components.GalleryThumbnailIcon
 import com.tkno.gallery.ui.components.ImageIcon
 import com.tkno.gallery.ui.components.VideoTemplateIcon
@@ -72,6 +78,7 @@ import com.tkno.gallery.theme.TaskbarInactiveVariantLight
 import com.tkno.gallery.theme.TaskbarIndicatorCapsuleDark
 import com.tkno.gallery.theme.TaskbarIndicatorCapsuleLight
 import com.tkno.gallery.util.FormatUtils
+import com.tkno.gallery.util.PrintUtils
 import com.tkno.gallery.ui.screens.menu.MenuScreen
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
@@ -127,6 +134,7 @@ fun HomeScreen(
     onNavigateToRoute: (String) -> Unit = {},
     onOpenDrawer: () -> Unit = {},
     onAddFavorites: (Collection<String>) -> Unit = {},
+    onToggleFavorites: (Collection<String>) -> Unit = {},
     sharedTransitionScope: SharedTransitionScope? = null,
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
@@ -204,52 +212,14 @@ fun HomeScreen(
 
     val prefs = remember { context.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE) }
 
-    var useClassicTaskbar by remember {
-        mutableStateOf(prefs.getBoolean("use_classic_taskbar", false))
-    }
-
-    var hideNavigationLabels by remember {
-        mutableStateOf(prefs.getBoolean("hide_navigation_labels", false))
-    }
-
-    var animateTaskbarIndicator by remember {
-        mutableStateOf(prefs.getBoolean("animate_taskbar_indicator", true))
-    }
-
-    var showResolutionBadges by remember {
-        mutableStateOf(prefs.getBoolean("show_resolution_badges", false))
-    }
-
-    var cardRoundedCorners by remember {
-        mutableStateOf(prefs.getBoolean("card_rounded_corners", true))
-    }
+    val useClassicTaskbar by SettingsManager.useClassicTaskbar.collectAsState()
+    val hideNavigationLabels by SettingsManager.hideNavigationLabels.collectAsState()
+    val animateTaskbarIndicator by SettingsManager.animateTaskbarIndicator.collectAsState()
+    val showResolutionBadges by SettingsManager.showResolutionBadges.collectAsState()
+    val cardRoundedCorners by SettingsManager.cardRoundedCorners.collectAsState()
 
     var isShortsModeActive by rememberSaveable {
         mutableStateOf(prefs.getBoolean("video_shorts_mode", false))
-    }
-
-    val preferenceListener = remember {
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-            when (key) {
-                "use_classic_taskbar" -> useClassicTaskbar = p.getBoolean("use_classic_taskbar", false)
-                "hide_navigation_labels" -> hideNavigationLabels = p.getBoolean("hide_navigation_labels", false)
-                "animate_taskbar_indicator" -> animateTaskbarIndicator = p.getBoolean("animate_taskbar_indicator", true)
-                "show_resolution_badges" -> showResolutionBadges = p.getBoolean("show_resolution_badges", false)
-                "card_rounded_corners" -> cardRoundedCorners = p.getBoolean("card_rounded_corners", true)
-            }
-        }
-    }
-
-    DisposableEffect(prefs) {
-        useClassicTaskbar = prefs.getBoolean("use_classic_taskbar", false)
-        hideNavigationLabels = prefs.getBoolean("hide_navigation_labels", false)
-        animateTaskbarIndicator = prefs.getBoolean("animate_taskbar_indicator", true)
-        showResolutionBadges = prefs.getBoolean("show_resolution_badges", false)
-        cardRoundedCorners = prefs.getBoolean("card_rounded_corners", true)
-        prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
-        }
     }
 
     val savedLevelName = prefs.getString("gallery_grid_level", GalleryGridLevel.Large.name)
@@ -281,11 +251,30 @@ fun HomeScreen(
     var currentTab by rememberSaveable { mutableStateOf(Tab.Media) }
     var isFavoriteFilterActive by rememberSaveable { mutableStateOf(false) }
 
-    val filteredMediaItems = remember(mediaItems, isFavoriteFilterActive) {
+    var selectedAlbumId by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedAlbum = remember(selectedAlbumId, albums) {
+        if (selectedAlbumId != null) albums.find { it.id == selectedAlbumId } else null
+    }
+
+    var locallyDeletedIds by remember { mutableStateOf(emptySet<Long>()) }
+    var pendingDeleteIds by remember { mutableStateOf(emptySet<Long>()) }
+
+    LaunchedEffect(mediaItems) {
+        if (locallyDeletedIds.isNotEmpty()) {
+            val currentIds = mediaItems.map { it.id }.toSet()
+            locallyDeletedIds = locallyDeletedIds.intersect(currentIds)
+        }
+    }
+
+    val effectiveMediaItems = remember(mediaItems, locallyDeletedIds) {
+        if (locallyDeletedIds.isEmpty()) mediaItems else mediaItems.filter { it.id !in locallyDeletedIds }
+    }
+
+    val filteredMediaItems = remember(effectiveMediaItems, isFavoriteFilterActive) {
         if (isFavoriteFilterActive) {
-            mediaItems.filter { it.isFavorite }
+            effectiveMediaItems.filter { it.isFavorite }
         } else {
-            mediaItems
+            effectiveMediaItems
         }
     }
 
@@ -324,6 +313,27 @@ fun HomeScreen(
         }
     }
 
+    val albumMedia = remember(selectedAlbum, filteredMediaItems) {
+        val album = selectedAlbum
+        if (album != null) {
+            filteredMediaItems.filter {
+                val key = if (it.bucketId.isNotBlank()) "${it.volumeName}_${it.bucketId}" else it.albumName
+                key == album.id || it.bucketId == album.id || (album.id.isBlank() && it.albumName == album.name)
+            }
+        } else emptyList()
+    }
+
+    val albumGrouped = remember(albumMedia, gridLevel) {
+        when (gridLevel) {
+            GalleryGridLevel.Large, GalleryGridLevel.Medium ->
+                albumMedia.groupBy { FormatUtils.formatDateHeader(it.dateAddedSec) }
+            GalleryGridLevel.Month ->
+                albumMedia.groupBy { FormatUtils.formatMonthHeader(it.dateAddedSec) }
+            GalleryGridLevel.Year ->
+                albumMedia.groupBy { FormatUtils.formatYearHeader(it.dateAddedSec) }
+        }
+    }
+
     var isSelectionMode by rememberSaveable { mutableStateOf(false) }
     val selectedItemIds = remember { mutableStateListOf<Long>() }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -331,20 +341,29 @@ fun HomeScreen(
     LaunchedEffect(currentTab) {
         isSelectionMode = false
         selectedItemIds.clear()
+        if (currentTab != Tab.Console) {
+            selectedAlbumId = null
+        }
     }
 
-    BackHandler(enabled = isSelectionMode) {
-        isSelectionMode = false
-        selectedItemIds.clear()
+    BackHandler(enabled = isSelectionMode || (currentTab == Tab.Console && selectedAlbum != null)) {
+        if (isSelectionMode) {
+            isSelectionMode = false
+            selectedItemIds.clear()
+        } else if (currentTab == Tab.Console && selectedAlbum != null) {
+            selectedAlbumId = null
+        }
     }
 
     val deleteLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            locallyDeletedIds = locallyDeletedIds + pendingDeleteIds
             isSelectionMode = false
             selectedItemIds.clear()
         }
+        pendingDeleteIds = emptySet()
     }
 
     fun shareSelectedItems() {
@@ -371,23 +390,39 @@ fun HomeScreen(
     fun deleteSelectedItems() {
         val selectedMedia = filteredMediaItems.filter { it.id in selectedItemIds }
         if (selectedMedia.isEmpty()) return
+        val targetIds = selectedMedia.map { it.id }.toSet()
+        pendingDeleteIds = targetIds
         val uris = selectedMedia.map { it.uri }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intentSender = MediaStore.createTrashRequest(context.contentResolver, uris, true).intentSender
-                deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
-                e.printStackTrace()
+            scope.launch {
+                try {
+                    val intentSender = withContext(Dispatchers.IO) {
+                        MediaStore.createTrashRequest(context.contentResolver, uris, true).intentSender
+                    }
+                    deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    pendingDeleteIds = emptySet()
+                }
             }
         } else {
-            try {
-                uris.forEach { uri ->
-                    context.contentResolver.delete(uri, null, null)
+            scope.launch(Dispatchers.IO) {
+                try {
+                    uris.forEach { uri ->
+                        context.contentResolver.delete(uri, null, null)
+                    }
+                    withContext(Dispatchers.Main) {
+                        locallyDeletedIds = locallyDeletedIds + targetIds
+                        selectedItemIds.clear()
+                        isSelectionMode = false
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        pendingDeleteIds = emptySet()
+                    }
                 }
-                selectedItemIds.clear()
-                isSelectionMode = false
-            } catch (e: Exception) {
-                e.printStackTrace()
             }
         }
     }
@@ -411,6 +446,7 @@ fun HomeScreen(
     val albumsGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
     val videosGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
     val imagesGridState = rememberSaveable(saver = LazyGridState.Saver) { LazyGridState() }
+    val albumMediaGridState = rememberSaveable(selectedAlbumId, saver = LazyGridState.Saver) { LazyGridState() }
 
     fun findGridIndexForMediaId(groupedMedia: Map<String, List<MediaItem>>, targetMediaId: Long): Int? {
         var currentIndex = 0
@@ -427,13 +463,13 @@ fun HomeScreen(
     }
 
     // Instant & seamless synchronization of grid position with the currently viewed media item in full-screen pager
-    LaunchedEffect(focusedMediaId) {
+    LaunchedEffect(focusedMediaId, selectedAlbum?.id) {
         val targetId = focusedMediaId ?: return@LaunchedEffect
         val (stateToScroll, groupedMap) = when (currentTab) {
             Tab.Media -> Pair(galleryGridState, allGrouped)
             Tab.Videos -> Pair(videosGridState, videosGrouped)
             Tab.Images -> Pair(imagesGridState, imagesGrouped)
-            Tab.Console -> Pair(null, null)
+            Tab.Console -> if (selectedAlbum != null) Pair(albumMediaGridState, albumGrouped) else Pair(null, null)
         }
         if (stateToScroll != null && groupedMap != null) {
             val gridIndex = findGridIndexForMediaId(groupedMap, targetId)
@@ -493,12 +529,35 @@ fun HomeScreen(
                 )
             }
             Tab.Console -> {
-                ConsoleContent(
-                    albums = albums,
-                    state = albumsGridState,
-                    cardRoundedCorners = cardRoundedCorners,
-                    onAlbumClick = onAlbumClick
-                )
+                if (selectedAlbum != null) {
+                    MediaGridContent(
+                        groupedMedia = albumGrouped,
+                        gridLevel = gridLevel,
+                        isSelectionMode = isSelectionMode,
+                        selectedItemIds = selectedItemIds,
+                        onToggleSelect = ::toggleItemSelection,
+                        onEnterSelectionMode = ::enterSelectionMode,
+                        onZoomIn = ::zoomIn,
+                        onZoomOut = ::zoomOut,
+                        state = albumMediaGridState,
+                        onItemClick = onItemClick,
+                        accentColor = activeColor,
+                        showResolutionBadges = showResolutionBadges,
+                        cardRoundedCorners = cardRoundedCorners,
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope
+                    )
+                } else {
+                    ConsoleContent(
+                        albums = albums,
+                        state = albumsGridState,
+                        cardRoundedCorners = cardRoundedCorners,
+                        onAlbumClick = { album ->
+                            selectedAlbumId = album.id
+                            onAlbumClick(album)
+                        }
+                    )
+                }
             }
             Tab.Videos -> {
                 MediaGridContent(
@@ -559,13 +618,15 @@ fun HomeScreen(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Left Capsule: [ Menu Button + Title ("Gallery", "Albums", "Videos", "Images") ]
+            // Left Capsule: [ Menu Button / Back Button + Title ("Gallery", "Albums" / Album Name, "Videos", "Images") ]
             Surface(
                 color = topCapsuleBgColor,
                 shape = RoundedCornerShape(percent = 50),
                 tonalElevation = 0.dp,
                 shadowElevation = 6.dp,
-                modifier = Modifier.height(46.dp)
+                modifier = Modifier
+                    .height(46.dp)
+                    .weight(1f, fill = false)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -582,6 +643,20 @@ fun HomeScreen(
                             Icon(
                                 imageVector = Icons.Default.Close,
                                 contentDescription = "Close Selection",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    } else if (currentTab == Tab.Console && selectedAlbum != null) {
+                        IconButton(
+                            onClick = {
+                                selectedAlbumId = null
+                            },
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Back to Albums",
                                 tint = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.size(20.dp)
                             )
@@ -605,6 +680,8 @@ fun HomeScreen(
                     Text(
                         text = if (isSelectionMode) {
                             "$selectedCount"
+                        } else if (currentTab == Tab.Console && selectedAlbum != null) {
+                            selectedAlbum.name
                         } else {
                             when (currentTab) {
                                 Tab.Media -> "Gallery"
@@ -615,13 +692,15 @@ fun HomeScreen(
                         },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // Right Capsule: [ Heart Icon + 3-dots Menu Icon ] (Hidden on Albums tab)
-            if (currentTab != Tab.Console) {
+            // Right Capsule: [ Heart Icon + 3-dots Menu Icon ] (Hidden on Albums tab root, visible when viewing an album or on other tabs)
+            if (currentTab != Tab.Console || selectedAlbum != null) {
                 Surface(
                     color = topCapsuleBgColor,
                     shape = RoundedCornerShape(percent = 50),
@@ -688,20 +767,28 @@ fun HomeScreen(
                                     Tab.Media -> filteredMediaItems
                                     Tab.Videos -> filteredMediaItems.filter { it.isVideo }
                                     Tab.Images -> filteredMediaItems.filter { !it.isVideo }
-                                    else -> filteredMediaItems
+                                    Tab.Console -> if (selectedAlbum != null) albumMedia else emptyList()
                                 }
                                 val isAllSelected = selectedItemIds.size == currentItems.size && currentItems.isNotEmpty()
+                                val selectedMedia = remember(selectedItemIds, filteredMediaItems) {
+                                    filteredMediaItems.filter { it.id in selectedItemIds }
+                                }
+                                val areAllFavorites = selectedMedia.isNotEmpty() && selectedMedia.all { it.isFavorite }
+                                val hasAnyVideo = selectedMedia.any { it.isVideo }
+                                val isPrintEnabled = selectedMedia.isNotEmpty() && !hasAnyVideo
 
-                                DropdownMenu(
+                                GalleryDropdownMenu(
                                     expanded = showMoreMenu,
                                     onDismissRequest = { showMoreMenu = false }
                                 ) {
+                                    // 1. Select all / Deselect all
                                     DropdownMenuItem(
-                                        text = { Text(if (isAllSelected) "Deselect all" else "Select all") },
+                                        text = { Text(if (isAllSelected) stringResource(R.string.deselect_all) else stringResource(R.string.select_all)) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Default.SelectAll,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         },
                                         onClick = {
@@ -715,19 +802,46 @@ fun HomeScreen(
                                             }
                                         }
                                     )
+
+                                    // 2. Favorite (Replaces duplicate Trash; bulk toggle favorite)
                                     DropdownMenuItem(
-                                        text = { Text("Trash") },
+                                        text = { Text(if (areAllFavorites) stringResource(R.string.unfavorite) else stringResource(R.string.favorite)) },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = CustomIcons.Delete,
-                                                contentDescription = null
+                                                imageVector = if (areAllFavorites) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                                contentDescription = null,
+                                                tint = if (areAllFavorites) Color.Red else LocalContentColor.current,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         },
+                                        enabled = selectedMedia.isNotEmpty(),
                                         onClick = {
                                             showMoreMenu = false
-                                            isSelectionMode = false
-                                            selectedItemIds.clear()
-                                            onNavigateToRoute("trash")
+                                            val uris = selectedMedia.map { it.uri.toString() }
+                                            onToggleFavorites(uris)
+                                            val msg = if (areAllFavorites) {
+                                                context.getString(R.string.removed_from_favorites)
+                                            } else {
+                                                context.getString(R.string.added_to_favorites)
+                                            }
+                                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                        }
+                                    )
+
+                                    // 3. Print (Photos only; dim/disabled if any video is selected)
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.print)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Print,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        enabled = isPrintEnabled,
+                                        onClick = {
+                                            showMoreMenu = false
+                                            PrintUtils.printImages(context, selectedMedia)
                                         }
                                     )
                                 }
@@ -750,7 +864,7 @@ fun HomeScreen(
                                 }
                             }
 
-                            if (currentTab == Tab.Media || currentTab == Tab.Videos || currentTab == Tab.Images) {
+                            if (currentTab == Tab.Media || currentTab == Tab.Videos || currentTab == Tab.Images || (currentTab == Tab.Console && selectedAlbum != null)) {
                                 IconButton(
                                     onClick = {
                                         isFavoriteFilterActive = !isFavoriteFilterActive
@@ -779,24 +893,25 @@ fun HomeScreen(
                                     )
                                 }
 
-                                DropdownMenu(
+                                GalleryDropdownMenu(
                                     expanded = showMoreMenu,
                                     onDismissRequest = { showMoreMenu = false }
                                 ) {
                                     if (isFavoriteFilterActive) {
                                         DropdownMenuItem(
-                                            text = { Text("Export favorites") },
+                                            text = { Text(stringResource(R.string.export_favorites)) },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = Icons.Outlined.UploadFile,
-                                                    contentDescription = null
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             },
                                             onClick = {
                                                 showMoreMenu = false
                                                 val favCount = mediaItems.count { it.isFavorite }
                                                 if (favCount == 0) {
-                                                    Toast.makeText(context, "No favorites to export", Toast.LENGTH_SHORT).show()
+                                                    Toast.makeText(context, context.getString(R.string.no_favorites_to_export), Toast.LENGTH_SHORT).show()
                                                 } else {
                                                     val dateStr = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                                                     exportFavoritesLauncher.launch("favorites_$dateStr.txt")
@@ -804,11 +919,12 @@ fun HomeScreen(
                                             }
                                         )
                                         DropdownMenuItem(
-                                            text = { Text("Import favorites") },
+                                            text = { Text(stringResource(R.string.import_favorites)) },
                                             leadingIcon = {
                                                 Icon(
                                                     imageVector = Icons.Outlined.FileDownload,
-                                                    contentDescription = null
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp)
                                                 )
                                             },
                                             onClick = {
@@ -819,11 +935,12 @@ fun HomeScreen(
                                     }
 
                                     DropdownMenuItem(
-                                        text = { Text("Select items") },
+                                        text = { Text(stringResource(R.string.select_items)) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = Icons.Outlined.CheckCircle,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         },
                                         onClick = {
@@ -832,11 +949,12 @@ fun HomeScreen(
                                         }
                                     )
                                     DropdownMenuItem(
-                                        text = { Text("Trash") },
+                                        text = { Text(stringResource(R.string.trash)) },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = CustomIcons.Delete,
-                                                contentDescription = null
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         },
                                         onClick = {
@@ -863,7 +981,13 @@ fun HomeScreen(
                 ClassicBottomBar(
                     tabs = reorderableTabs,
                     currentTab = currentTab,
-                    onTabSelect = { currentTab = it },
+                    onTabSelect = { newTab ->
+                        if (newTab == currentTab && newTab == Tab.Console && selectedAlbum != null) {
+                            selectedAlbumId = null
+                        } else {
+                            currentTab = newTab
+                        }
+                    },
                     hideLabels = hideNavigationLabels,
                     onOrderChanged = { newOrder ->
                         saveNavOrder(newOrder)
@@ -873,7 +997,13 @@ fun HomeScreen(
                 FloatingBottomBar(
                     tabs = reorderableTabs,
                     currentTab = currentTab,
-                    onTabSelect = { currentTab = it },
+                    onTabSelect = { newTab ->
+                        if (newTab == currentTab && newTab == Tab.Console && selectedAlbum != null) {
+                            selectedAlbumId = null
+                        } else {
+                            currentTab = newTab
+                        }
+                    },
                     hideLabels = hideNavigationLabels,
                     animateIndicator = animateTaskbarIndicator,
                     onOrderChanged = { newOrder ->
@@ -976,6 +1106,7 @@ private fun MediaGridContent(
             }
             val topPadding = 64.dp + WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
             val bottomPadding = 96.dp + WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+            var isFastScrolling by remember { mutableStateOf(false) }
             LazyVerticalGrid(
                 columns = GridCells.Fixed(columnCount),
                 state = state,
@@ -1021,6 +1152,7 @@ private fun MediaGridContent(
                             isSelected = isSelected,
                             showResolutionBadge = showResolutionBadges,
                             roundedCorners = cardRoundedCorners,
+                            isFastScrolling = isFastScrolling,
                             onClick = {
                                 if (isSelectionMode) {
                                     onToggleSelect(item.id)
@@ -1049,6 +1181,7 @@ private fun MediaGridContent(
                 gridLevel = gridLevel,
                 columnCount = columnCount,
                 accentColor = accentColor,
+                onFastScrollStateChange = { isFastScrolling = it },
                 modifier = Modifier.align(Alignment.CenterEnd)
             )
         }

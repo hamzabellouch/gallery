@@ -17,8 +17,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 
@@ -34,13 +36,13 @@ class MediaStoreRepository(private val context: Context) {
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     fun getTrashedMediaItemsFlow(): Flow<List<MediaItem>> = callbackFlow {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        val observer = object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
-                trySend(fetchTrashedMediaItemsSync())
+                trySend(Unit)
             }
 
             override fun onChange(selfChange: Boolean) {
-                onChange(selfChange, null)
+                trySend(Unit)
             }
         }
 
@@ -56,7 +58,7 @@ class MediaStoreRepository(private val context: Context) {
             t.printStackTrace()
         }
 
-        trySend(fetchTrashedMediaItemsSync())
+        trySend(Unit)
 
         awaitClose {
             try {
@@ -66,7 +68,11 @@ class MediaStoreRepository(private val context: Context) {
             }
         }
     }
-        .debounce(200)
+        .debounce(300)
+        .conflate()
+        .map {
+            fetchTrashedMediaItemsSync()
+        }
         .flowOn(Dispatchers.IO)
 
     fun fetchTrashedMediaItemsSync(): List<MediaItem> {
@@ -111,13 +117,13 @@ class MediaStoreRepository(private val context: Context) {
 
     @OptIn(kotlinx.coroutines.FlowPreview::class)
     fun getMediaItemsFlow(): Flow<List<MediaItem>> = callbackFlow {
-        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+        val observer = object : ContentObserver(null) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
-                trySend(fetchMediaItemsSync())
+                trySend(Unit)
             }
 
             override fun onChange(selfChange: Boolean) {
-                onChange(selfChange, null)
+                trySend(Unit)
             }
         }
 
@@ -133,18 +139,8 @@ class MediaStoreRepository(private val context: Context) {
             t.printStackTrace()
         }
 
-        try {
-            resolver.registerContentObserver(
-                MediaStore.Files.getContentUri("external"),
-                true,
-                observer
-            )
-        } catch (t: Throwable) {
-            t.printStackTrace()
-        }
-
-        // Initial emission
-        trySend(fetchMediaItemsSync())
+        // Initial trigger
+        trySend(Unit)
 
         awaitClose {
             try {
@@ -154,7 +150,11 @@ class MediaStoreRepository(private val context: Context) {
             }
         }
     }
-        .debounce(200)
+        .debounce(300)
+        .conflate()
+        .map {
+            fetchMediaItemsSync()
+        }
         .flowOn(Dispatchers.IO)
 
     fun getAlbumsFromMediaList(mediaList: List<MediaItem>): List<Album> {
@@ -244,7 +244,7 @@ class MediaStoreRepository(private val context: Context) {
                 MediaStore.Files.FileColumns.BUCKET_DISPLAY_NAME
             )
 
-            val selection = "${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?"
+            val selection = "(${MediaStore.Files.FileColumns.MEDIA_TYPE} = ? OR ${MediaStore.Files.FileColumns.MEDIA_TYPE} = ?) OR (${MediaStore.Files.FileColumns.MIME_TYPE} LIKE 'image/%' OR ${MediaStore.Files.FileColumns.MIME_TYPE} LIKE 'video/%')"
             val selectionArgs = arrayOf(
                 MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE.toString(),
                 MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO.toString()
@@ -330,7 +330,8 @@ class MediaStoreRepository(private val context: Context) {
         while (cursor.moveToNext()) {
             val id = if (idColumn != -1) cursor.getLong(idColumn) else continue
             val mediaType = if (mediaTypeColumn != -1) cursor.getInt(mediaTypeColumn) else MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE
-            val isVideo = (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO)
+            val mime = if (mimeColumn != -1) cursor.getString(mimeColumn) ?: "" else ""
+            val isVideo = (mediaType == MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO || mime.startsWith("video/"))
 
             val name = if (nameColumn != -1) cursor.getString(nameColumn) ?: (if (isVideo) "Video_$id" else "Image_$id") else if (isVideo) "Video_$id" else "Image_$id"
             val path = if (pathColumn != -1) cursor.getString(pathColumn) ?: "" else ""
@@ -352,11 +353,15 @@ class MediaStoreRepository(private val context: Context) {
             var albumName = if (bucketColumn != -1) cursor.getString(bucketColumn) ?: "" else ""
 
             if (albumName.isBlank() && path.isNotBlank()) {
-                val parentFile = File(path).parentFile
-                if (parentFile != null && parentFile.name.isNotBlank()) {
-                    albumName = parentFile.name
-                    if (bucketId.isBlank()) {
-                        bucketId = parentFile.absolutePath.hashCode().toString()
+                val lastSeparator = path.lastIndexOf(File.separatorChar).let { if (it == -1) path.lastIndexOf('/') else it }
+                if (lastSeparator > 0) {
+                    val prevSeparator = path.lastIndexOf(File.separatorChar, lastSeparator - 1).let { if (it == -1) path.lastIndexOf('/', lastSeparator - 1) else it }
+                    val parentName = if (prevSeparator != -1) path.substring(prevSeparator + 1, lastSeparator) else path.substring(0, lastSeparator)
+                    if (parentName.isNotBlank()) {
+                        albumName = parentName
+                        if (bucketId.isBlank()) {
+                            bucketId = path.substring(0, lastSeparator).hashCode().toString()
+                        }
                     }
                 }
             }
@@ -455,11 +460,15 @@ class MediaStoreRepository(private val context: Context) {
                     var albumName = if (bucketCol != -1) cursor.getString(bucketCol) ?: "" else ""
 
                     if (albumName.isBlank() && path.isNotBlank()) {
-                        val parentFile = File(path).parentFile
-                        if (parentFile != null && parentFile.name.isNotBlank()) {
-                            albumName = parentFile.name
-                            if (bucketId.isBlank()) {
-                                bucketId = parentFile.absolutePath.hashCode().toString()
+                        val lastSeparator = path.lastIndexOf(File.separatorChar).let { if (it == -1) path.lastIndexOf('/') else it }
+                        if (lastSeparator > 0) {
+                            val prevSeparator = path.lastIndexOf(File.separatorChar, lastSeparator - 1).let { if (it == -1) path.lastIndexOf('/', lastSeparator - 1) else it }
+                            val parentName = if (prevSeparator != -1) path.substring(prevSeparator + 1, lastSeparator) else path.substring(0, lastSeparator)
+                            if (parentName.isNotBlank()) {
+                                albumName = parentName
+                                if (bucketId.isBlank()) {
+                                    bucketId = path.substring(0, lastSeparator).hashCode().toString()
+                                }
                             }
                         }
                     }
@@ -559,11 +568,15 @@ class MediaStoreRepository(private val context: Context) {
                     var albumName = if (bucketCol != -1) cursor.getString(bucketCol) ?: "" else ""
 
                     if (albumName.isBlank() && path.isNotBlank()) {
-                        val parentFile = File(path).parentFile
-                        if (parentFile != null && parentFile.name.isNotBlank()) {
-                            albumName = parentFile.name
-                            if (bucketId.isBlank()) {
-                                bucketId = parentFile.absolutePath.hashCode().toString()
+                        val lastSeparator = path.lastIndexOf(File.separatorChar).let { if (it == -1) path.lastIndexOf('/') else it }
+                        if (lastSeparator > 0) {
+                            val prevSeparator = path.lastIndexOf(File.separatorChar, lastSeparator - 1).let { if (it == -1) path.lastIndexOf('/', lastSeparator - 1) else it }
+                            val parentName = if (prevSeparator != -1) path.substring(prevSeparator + 1, lastSeparator) else path.substring(0, lastSeparator)
+                            if (parentName.isNotBlank()) {
+                                albumName = parentName
+                                if (bucketId.isBlank()) {
+                                    bucketId = path.substring(0, lastSeparator).hashCode().toString()
+                                }
                             }
                         }
                     }

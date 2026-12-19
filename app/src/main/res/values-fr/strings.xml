@@ -62,6 +62,15 @@
     <string name="bluesky">Bluesky</string>
     <string name="bluesky_desc">suivre le développeur sur Bluesky pour plus de mises à jour</string>
     <string name="telegram_channel_desc">suivre le développeur sur Telegram pour plus de mises à jour</string>
+    <string name="github">GitHub</string>
+    <string name="github_desc">suivez le développeur sur GitHub pour plus de mises à jour</string>
+    <string name="threads">Threads</string>
+    <string name="threads_desc">suivez le développeur sur Threads pour plus de mises à jour</string>
+    <string name="github_io">Github.io</string>
+    <string name="github_io_desc">visiter le portfolio et le site web du développeur</string>
+    <string name="google">Google</string>
+    <string name="google_desc">suivez le développeur sur Google pour plus de mises à jour</string>
+    <string name="sponsor_unavailable">Le parrainage est actuellement indisponible</string>
     <string name="msg_from_developer">Message du développeur</string>
     <string name="sponsor_msg2">Merci beaucoup !</string>
     <string name="proceed">Continuer</string>
@@ -284,4 +293,79 @@ le nettoyage du cache</string>
     <string name="onboarding_level_up_desc">Une expérience de galerie pure sans publicités, sans télémétrie et avec une confidentialité totale sur l\'appareil.</string>
     <string name="not_now">Pas maintenant</string>
     <string name="lets_go">C\'est parti</string>
+    <!-- Viewer 3-dots Menu & Actions -->
+    <string name="details">Détails</string>
+    <string name="copy_to_clipboard">Copier dans le presse-papiers</string>
+    <string name="copied_to_clipboard">Copié dans le presse-papiers</string>
+    <string name="copy_failed">Échec de la copie</string>
+    <string name="set_as_wallpaper">Définir comme fond d\'écran</string>
+    <string name="wallpaper_home_screen">Écran d\'accueil</string>
+    <string name="wallpaper_lock_screen">Écran de verrouillage</string>
+    <string name="wallpaper_both">Écran d\'accueil et de verrouillage</string>
+    <string name="wallpaper_blur_background">Arrière-plan flou</string>
+    <string name="wallpaper_blur_desc">Appliquer un effet de flou au fond d\'écran</string>
+    <string name="setting_wallpaper">Définition du fond d\'écran…</string>
+    <string name="wallpaper_set_success">Fond d\'écran défini avec succès</string>
+    <string name="wallpaper_set_error">Échec de la définition du fond d\'écran</string>
+    <string name="print">Imprimer</string>
+    <string name="print_not_supported">L\'impression n\'est pas prise en charge sur cet appareil</string>
+    <string name="print_failed">Échec de l\'impression</string>
+
+    <!-- Multi-selection actions -->
+    <string name="select_all">Tout sélectionner</string>
+    <string name="deselect_all">Tout désélectionner</string>
+    <string name="favorite">Favori</string>
+    <string name="unfavorite">Retirer des favoris</string>
+    <string name="added_to_favorites">Ajouté aux favoris</string>
+    <string name="removed_from_favorites">Retiré des favoris</string>
+    <string name="ambient_glow">Effet de lueur ambiante</string>
+    <string name="ambient_glow_desc">Afficher une lueur dynamique et colorée derrière les photos et vidéos au lieu d\'un fond noir uni</string>
+    <string name="video_seek_duration">Durée d\'avance et de retour</string>
+    <string name="seek_5_seconds">5 secondes</string>
+    <string name="seek_10_seconds">10 secondes</string>
+    <string name="seek_30_seconds">30 secondes</string>
+    <string name="video_scrubber_shape">Forme du curseur de progression</string>
+    <string name="video_scrubber_shape_desc">Personnaliser la forme du curseur sur la barre de progression vidéo</string>
+    <string name="scrubber_shape_circle">Cercle</string>
+    <string name="scrubber_shape_star">Étoile</string>
+    <string name="scrubber_shape_triangle">Triangle</string>
+    <string name="scrubber_shape_square">Carré</string>
+    <string name="wide_video_progress_bar">Barre de progression vidéo large</string>
+    <string name="wide_video_progress_bar_desc">Afficher une barre de progression plus large dans le lecteur vidéo, ou une barre fine si désactivé</string>
+
+    <!-- Live Text OCR -->
+    <string name="live_text">Texte en direct</string>
+    <string name="scanning_text">Numérisation du texte…</string>
+    <string name="no_text_found">Aucun texte trouvé</string>
+    <string name="words_detected">%1$d mots détectés</string>
+    <string name="copy">Copier</string>
+
+    <!-- Menu actions -->
+    <string name="select_items">Sélectionner des éléments</string>
+    <string name="trash">Corbeille</string>
+    <string name="export_favorites">Exporter les favoris</string>
+    <string name="import_favorites">Importer les favoris</string>
+    <string name="no_favorites_to_export">Aucun favori à exporter</string>
+
+    <!-- What's New Dialog -->
+    <string name="whats_new">Nouveautés</string>
+    <string name="whats_new_release_date">8 décembre 2026</string>
+    <string name="whats_new_recent_updates">Mises à jour et améliorations récentes</string>
+    <string name="whats_new_item_performance">Comme toujours, nous avons inclus des améliorations de performances pour une meilleure expérience. Merci d\'avoir choisi Gallery !</string>
+    <string name="release_notes">Notes de version</string>
+
+    <!-- Auto Update -->
+    <string name="official_release">Version officielle</string>
+    <string name="beta">Beta</string>
+    <string name="run_in_background">Exécuter en arrière-plan</string>
+    <string name="check_update_failed">Échec de la vérification des mises à jour</string>
+    <string name="file_unavailable">Ce fichier n\'est plus disponible</string>
+    <string name="update_downloaded_title">Mise à jour téléchargée</string>
+    <string name="update_downloaded_desc">Mise à jour téléchargée (%1$s) et prête à être installée. Appuyez pour installer.</string>
+    <string name="install_update">Installer la mise à jour</string>
+    <string name="update_channel_desc">Installez les versions bêta pour découvrir les nouvelles fonctionnalités.\n\nCes versions peuvent présenter une certaine instabilité ; n\'hésitez pas à nous faire part de vos retours afin d\'améliorer l\'application.</string>
+    <string name="update_notification_channel_name">Mises à jour de l\'application</string>
+    <string name="update_notification_channel_desc">Notifications concernant les nouvelles versions de Gallery</string>
+    <string name="update_available_title">Nouvelle mise à jour disponible : %s</string>
+    <string name="update_available_desc">Une nouvelle version de Gallery est disponible. Appuyez pour télécharger et installer.</string>
 </resources>

@@ -1,6 +1,9 @@
 package com.tkno.gallery.ui.screens.menu
 
+import com.tkno.gallery.data.model.ScrubberShape
+import com.tkno.gallery.data.repository.SettingsManager
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.ScrubberThumb
 import com.tkno.gallery.ui.page.settings.about.WhatsNewDialog
 
 import android.app.LocaleManager
@@ -14,10 +17,15 @@ import com.tkno.gallery.util.LanguageManager
 import com.tkno.gallery.util.CustomLanguage
 import com.tkno.gallery.util.RemoteLanguageItem
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.activity.compose.BackHandler
 import androidx.appcompat.app.AppCompatDelegate
@@ -26,13 +34,10 @@ import androidx.core.os.LocaleListCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -56,6 +61,8 @@ import androidx.compose.material.icons.rounded.ViewComfy
 import com.tkno.gallery.ui.component.SettingItem
 import androidx.compose.material3.*
 import androidx.compose.ui.semantics.Role
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -65,6 +72,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.rememberVectorPainter
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.ClipEntry
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
@@ -72,10 +80,13 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -116,6 +127,32 @@ fun MainMenuList(
     onCloseDrawer: () -> Unit = {},
     onNavigateToRoute: (String) -> Unit
 ) {
+    val scope = rememberCoroutineScope()
+    var pendingRoute by remember { mutableStateOf<String?>(null) }
+    var navigationJob by remember { mutableStateOf<Job?>(null) }
+    val effectiveRoute = pendingRoute ?: currentRoute
+
+    LaunchedEffect(currentRoute) {
+        if (pendingRoute == currentRoute) {
+            pendingRoute = null
+        }
+    }
+
+    val navigateWithClose: (String, Boolean) -> Unit = { route, isAlreadySelected ->
+        navigationJob?.cancel()
+        navigationJob = scope.launch {
+            try {
+                if (!isAlreadySelected) {
+                    pendingRoute = route
+                    delay(400) // Allow full capsule expansion animation to finish before closing
+                }
+                onNavigateToRoute(route)
+            } finally {
+                pendingRoute = null
+            }
+        }
+    }
+
     Box(
         modifier = Modifier.fillMaxSize()
     ) {
@@ -124,12 +161,12 @@ fun MainMenuList(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .statusBarsPadding()
-                .padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 18.dp),
+                    .padding(start = 4.dp, end = 4.dp, bottom = 18.dp),
                 horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -157,73 +194,163 @@ fun MainMenuList(
 
             Spacer(Modifier.height(4.dp))
 
-            val isSettingsSelected = currentRoute in listOf("settings", "general_settings", "appearance", "dark_theme", "dynamic_color", "languages", "interface_and_interaction")
-            val isSponsorSelected = currentRoute == "sponsor"
-            val isTroubleshootingSelected = currentRoute == "troubleshooting"
-            val isAboutSelected = currentRoute in listOf("about", "credits", "update")
-
-            val drawerItemColors = NavigationDrawerItemDefaults.colors(
-                unselectedContainerColor = Color.Transparent,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurface,
-                selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
-                selectedIconColor = MaterialTheme.colorScheme.onSecondaryContainer,
-                selectedTextColor = MaterialTheme.colorScheme.onSecondaryContainer
+            val isSettingsSelected = effectiveRoute in listOf(
+                "settings",
+                "general_settings",
+                "appearance",
+                "dark_theme",
+                "dynamic_color",
+                "languages",
+                "interface_and_interaction"
             )
+            val isSponsorSelected = effectiveRoute == "sponsor"
+            val isTroubleshootingSelected = effectiveRoute == "troubleshooting"
+            val isAboutSelected = effectiveRoute in listOf("about", "credits", "update")
+
             ProvideTextStyle(MaterialTheme.typography.labelLarge) {
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.settings)) },
-                    icon = {
-                        Icon(
-                            imageVector = if (isSettingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
-                            contentDescription = null
-                        )
-                    },
-                    selected = isSettingsSelected,
-                    onClick = { onNavigateToRoute("settings") },
-                    colors = drawerItemColors,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.sponsor)) },
-                    icon = {
-                        Icon(
-                            imageVector = if (isSponsorSelected) Icons.Filled.VolunteerActivism else Icons.Outlined.VolunteerActivism,
-                            contentDescription = null
-                        )
-                    },
-                    selected = isSponsorSelected,
-                    onClick = { onNavigateToRoute("sponsor") },
-                    colors = drawerItemColors,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.trouble_shooting)) },
-                    icon = {
-                        Icon(
-                            imageVector = if (isTroubleshootingSelected) Icons.Filled.BugReport else Icons.Outlined.BugReport,
-                            contentDescription = null
-                        )
-                    },
-                    selected = isTroubleshootingSelected,
-                    onClick = { onNavigateToRoute("troubleshooting") },
-                    colors = drawerItemColors,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
-                NavigationDrawerItem(
-                    label = { Text(stringResource(id = R.string.about)) },
-                    icon = {
-                        Icon(
-                            imageVector = if (isAboutSelected) Icons.Filled.Info else Icons.Outlined.Info,
-                            contentDescription = null
-                        )
-                    },
-                    selected = isAboutSelected,
-                    onClick = { onNavigateToRoute("about") },
-                    colors = drawerItemColors,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.settings)) },
+                        icon = {
+                            Icon(
+                                imageVector = if (isSettingsSelected) Icons.Filled.Settings else Icons.Outlined.Settings,
+                                contentDescription = null
+                            )
+                        },
+                        selected = isSettingsSelected,
+                        onClick = { navigateWithClose("settings", isSettingsSelected) },
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.sponsor)) },
+                        icon = {
+                            Icon(
+                                imageVector = if (isSponsorSelected) Icons.Filled.VolunteerActivism else Icons.Outlined.VolunteerActivism,
+                                contentDescription = null
+                            )
+                        },
+                        selected = isSponsorSelected,
+                        onClick = { navigateWithClose("sponsor", isSponsorSelected) },
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.trouble_shooting)) },
+                        icon = {
+                            Icon(
+                                imageVector = if (isTroubleshootingSelected) Icons.Filled.BugReport else Icons.Outlined.BugReport,
+                                contentDescription = null
+                            )
+                        },
+                        selected = isTroubleshootingSelected,
+                        onClick = { navigateWithClose("troubleshooting", isTroubleshootingSelected) },
+                    )
+                    CapsuleNavigationDrawerItem(
+                        label = { Text(stringResource(id = R.string.about)) },
+                        icon = {
+                            Icon(
+                                imageVector = if (isAboutSelected) Icons.Filled.Info else Icons.Outlined.Info,
+                                contentDescription = null
+                            )
+                        },
+                        selected = isAboutSelected,
+                        onClick = { navigateWithClose("about", isAboutSelected) },
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun CapsuleNavigationDrawerItem(
+    label: @Composable () -> Unit,
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: @Composable () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val expansionFraction by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "capsuleExpansion",
+    )
+    val capsuleColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.secondaryContainer
+            else MaterialTheme.colorScheme.surfaceContainerHigh,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "capsuleColor",
+    )
+    val iconColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "iconColor",
+    )
+    val labelColor by animateColorAsState(
+        targetValue =
+            if (selected) MaterialTheme.colorScheme.onSecondaryContainer
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = tween(durationMillis = 380, easing = FastOutSlowInEasing),
+        label = "labelColor",
+    )
+    val interactionSource = remember { MutableInteractionSource() }
+
+    Layout(
+        content = {
+            Box(modifier = Modifier.clip(CircleShape).background(capsuleColor))
+            Box(modifier = Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                CompositionLocalProvider(LocalContentColor provides iconColor) { icon() }
+            }
+            Box(contentAlignment = Alignment.CenterStart) {
+                CompositionLocalProvider(LocalContentColor provides labelColor) { label() }
+            }
+        },
+        modifier =
+            modifier
+                .fillMaxWidth()
+                .height(56.dp)
+                .clip(CircleShape)
+                .semantics { this.selected = selected }
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = null,
+                    role = Role.Tab,
+                    onClick = onClick,
+                ),
+    ) { measurables, constraints ->
+        val totalWidth = constraints.maxWidth
+        val totalHeight = constraints.maxHeight
+        val startPadding = 16.dp.roundToPx()
+        val iconLabelGap = 12.dp.roundToPx()
+        val endCapsulePadding = 16.dp.roundToPx()
+        val endPadding = 24.dp.roundToPx()
+
+        val iconPlaceable = measurables[1].measure(Constraints())
+        val labelStartOffset = startPadding + iconPlaceable.width + iconLabelGap
+        val labelMaxWidth = (totalWidth - labelStartOffset - endPadding).coerceAtLeast(0)
+        val labelPlaceable = measurables[2].measure(Constraints(maxWidth = labelMaxWidth))
+
+        val unselectedStart = 0
+        val unselectedEnd =
+            (labelStartOffset + labelPlaceable.width + endCapsulePadding).coerceAtMost(totalWidth)
+
+        val capsuleStart = lerp(unselectedStart, 0, expansionFraction)
+        val capsuleEnd = lerp(unselectedEnd, totalWidth, expansionFraction)
+        val capsuleWidth = (capsuleEnd - capsuleStart).coerceAtLeast(0)
+
+        val capsulePlaceable =
+            measurables[0].measure(Constraints.fixed(width = capsuleWidth, height = totalHeight))
+
+        layout(totalWidth, totalHeight) {
+            capsulePlaceable.placeRelative(x = capsuleStart, y = 0)
+            iconPlaceable.placeRelative(
+                x = startPadding,
+                y = (totalHeight - iconPlaceable.height) / 2,
+            )
+            labelPlaceable.placeRelative(
+                x = labelStartOffset,
+                y = (totalHeight - labelPlaceable.height) / 2,
+            )
         }
     }
 }
@@ -273,32 +400,20 @@ fun SettingsPage(
 fun GeneralSettingsPage(
     onNavigateBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("gallery_prefs", android.content.Context.MODE_PRIVATE) }
-    var showResolutionBadges by remember {
-        mutableStateOf(prefs.getBoolean("show_resolution_badges", false))
-    }
-    var cardRoundedCorners by remember {
-        mutableStateOf(prefs.getBoolean("card_rounded_corners", true))
-    }
+    val showResolutionBadges by SettingsManager.showResolutionBadges.collectAsState()
+    val cardRoundedCorners by SettingsManager.cardRoundedCorners.collectAsState()
+    val ambientGlow by SettingsManager.ambientGlow.collectAsState()
+    val videoSeekDuration by SettingsManager.videoSeekDuration.collectAsState()
+    val videoScrubberShape by SettingsManager.videoScrubberShape.collectAsState()
+    val wideVideoProgressBar by SettingsManager.wideVideoProgressBar.collectAsState()
 
-    val listener = remember {
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-            if (key == "show_resolution_badges") {
-                showResolutionBadges = p.getBoolean("show_resolution_badges", false)
-            } else if (key == "card_rounded_corners") {
-                cardRoundedCorners = p.getBoolean("card_rounded_corners", true)
-            }
-        }
-    }
+    var showSeekDialog by remember { mutableStateOf(false) }
+    var showScrubberShapeDialog by remember { mutableStateOf(false) }
 
-    DisposableEffect(prefs) {
-        showResolutionBadges = prefs.getBoolean("show_resolution_badges", false)
-        cardRoundedCorners = prefs.getBoolean("card_rounded_corners", true)
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        }
+    val seekIcon = when (videoSeekDuration) {
+        5 -> CustomIcons.Forward5
+        30 -> CustomIcons.Forward30
+        else -> CustomIcons.Forward10
     }
 
     BasePreferencePage(
@@ -309,30 +424,182 @@ fun GeneralSettingsPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding = paddingValues
         ) {
-            item {
+            item(key = "video_seek_duration") {
+                PreferenceItem(
+                    title = stringResource(id = R.string.video_seek_duration),
+                    icon = seekIcon,
+                    description = stringResource(
+                        when (videoSeekDuration) {
+                            5 -> R.string.seek_5_seconds
+                            30 -> R.string.seek_30_seconds
+                            else -> R.string.seek_10_seconds
+                        }
+                    ),
+                    onClick = { showSeekDialog = true }
+                )
+            }
+            item(key = "video_scrubber_shape") {
+                val shapeLabel = stringResource(
+                    when (videoScrubberShape) {
+                        ScrubberShape.CIRCLE -> R.string.scrubber_shape_circle
+                        ScrubberShape.STAR -> R.string.scrubber_shape_star
+                        ScrubberShape.TRIANGLE -> R.string.scrubber_shape_triangle
+                        ScrubberShape.SQUARE -> R.string.scrubber_shape_square
+                    }
+                )
+                PreferenceItem(
+                    title = stringResource(id = R.string.video_scrubber_shape),
+                    icon = Icons.Outlined.Category,
+                    description = shapeLabel,
+                    onClick = { showScrubberShapeDialog = true }
+                )
+            }
+            item(key = "wide_video_progress_bar") {
+                PreferenceSwitch(
+                    title = stringResource(id = R.string.wide_video_progress_bar),
+                    icon = Icons.Outlined.LinearScale,
+                    isChecked = wideVideoProgressBar,
+                    description = stringResource(id = R.string.wide_video_progress_bar_desc),
+                    onCheckedChange = { newValue ->
+                        SettingsManager.setWideVideoProgressBar(newValue)
+                    }
+                )
+            }
+            item(key = "ambient_glow") {
+                PreferenceSwitch(
+                    title = stringResource(id = R.string.ambient_glow),
+                    icon = Icons.Outlined.AutoAwesome,
+                    isChecked = ambientGlow,
+                    description = stringResource(id = R.string.ambient_glow_desc),
+                    onCheckedChange = { newValue ->
+                        SettingsManager.setAmbientGlow(newValue)
+                    }
+                )
+            }
+            item(key = "show_resolution_badges") {
                 PreferenceSwitch(
                     title = stringResource(id = R.string.show_resolution_badges),
                     icon = Icons.Outlined.HighQuality,
                     isChecked = showResolutionBadges,
                     description = stringResource(id = R.string.show_resolution_badges_desc),
                     onCheckedChange = { newValue ->
-                        showResolutionBadges = newValue
-                        prefs.edit().putBoolean("show_resolution_badges", newValue).commit()
+                        SettingsManager.setShowResolutionBadges(newValue)
                     }
                 )
             }
-            item {
+            item(key = "card_rounded_corners") {
                 PreferenceSwitch(
                     title = stringResource(id = R.string.card_rounded_corners),
                     icon = Icons.Outlined.RoundedCorner,
                     isChecked = cardRoundedCorners,
                     description = stringResource(id = R.string.card_rounded_corners_desc),
                     onCheckedChange = { newValue ->
-                        cardRoundedCorners = newValue
-                        prefs.edit().putBoolean("card_rounded_corners", newValue).commit()
+                        SettingsManager.setCardRoundedCorners(newValue)
                     }
                 )
             }
+        }
+
+        if (showSeekDialog) {
+            AlertDialog(
+                onDismissRequest = { showSeekDialog = false },
+                title = { Text(text = stringResource(id = R.string.video_seek_duration)) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val options = listOf(
+                            5 to stringResource(id = R.string.seek_5_seconds),
+                            10 to stringResource(id = R.string.seek_10_seconds),
+                            30 to stringResource(id = R.string.seek_30_seconds)
+                        )
+                        options.forEach { (seconds, label) ->
+                            PreferenceSingleChoiceItem(
+                                text = label,
+                                selected = (videoSeekDuration == seconds),
+                                onClick = {
+                                    SettingsManager.setVideoSeekDuration(seconds)
+                                    showSeekDialog = false
+                                }
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    OutlinedButton(
+                        onClick = { showSeekDialog = false },
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
+                    ) {
+                        Text(text = stringResource(id = R.string.cancel))
+                    }
+                }
+            )
+        }
+
+        if (showScrubberShapeDialog) {
+            AlertDialog(
+                onDismissRequest = { showScrubberShapeDialog = false },
+                title = { Text(text = stringResource(id = R.string.video_scrubber_shape)) },
+                text = {
+                    Column(
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val shapeOptions = listOf(
+                            ScrubberShape.CIRCLE to stringResource(id = R.string.scrubber_shape_circle),
+                            ScrubberShape.STAR to stringResource(id = R.string.scrubber_shape_star),
+                            ScrubberShape.TRIANGLE to stringResource(id = R.string.scrubber_shape_triangle),
+                            ScrubberShape.SQUARE to stringResource(id = R.string.scrubber_shape_square)
+                        )
+                        shapeOptions.forEach { (shape, label) ->
+                            Surface(
+                                onClick = {
+                                    SettingsManager.setVideoScrubberShape(shape)
+                                    showScrubberShapeDialog = false
+                                },
+                                color = androidx.compose.ui.graphics.Color.Transparent,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    ScrubberThumb(
+                                        shape = shape,
+                                        color = if (videoScrubberShape == shape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        size = 20.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Text(
+                                        text = label,
+                                        modifier = Modifier.weight(1f),
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (videoScrubberShape == shape) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    RadioButton(
+                                        selected = (videoScrubberShape == shape),
+                                        onClick = {
+                                            SettingsManager.setVideoScrubberShape(shape)
+                                            showScrubberShapeDialog = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    OutlinedButton(
+                        onClick = { showScrubberShapeDialog = false },
+                        shape = RoundedCornerShape(20.dp),
+                        elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp)
+                    ) {
+                        Text(text = stringResource(id = R.string.cancel))
+                    }
+                }
+            )
         }
     }
 }
@@ -445,37 +712,10 @@ fun AppearancePreferences(
 fun InterfaceAndInteractionPreferences(
     onNavigateBack: () -> Unit
 ) {
-    val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("gallery_prefs", android.content.Context.MODE_PRIVATE) }
-    var hideLabels by remember { mutableStateOf(prefs.getBoolean("hide_navigation_labels", false)) }
-    var useClassicTaskbar by remember { mutableStateOf(prefs.getBoolean("use_classic_taskbar", false)) }
-    var animateIndicator by remember { mutableStateOf(prefs.getBoolean("animate_taskbar_indicator", true)) }
-    var useClassicViewerBar by remember { mutableStateOf(prefs.getBoolean("classic_viewer_bar", false)) }
-
-    val listener = remember {
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-            if (key == "hide_navigation_labels") {
-                hideLabels = p.getBoolean("hide_navigation_labels", false)
-            } else if (key == "use_classic_taskbar") {
-                useClassicTaskbar = p.getBoolean("use_classic_taskbar", false)
-            } else if (key == "animate_taskbar_indicator") {
-                animateIndicator = p.getBoolean("animate_taskbar_indicator", true)
-            } else if (key == "classic_viewer_bar") {
-                useClassicViewerBar = p.getBoolean("classic_viewer_bar", false)
-            }
-        }
-    }
-
-    DisposableEffect(prefs) {
-        hideLabels = prefs.getBoolean("hide_navigation_labels", false)
-        useClassicTaskbar = prefs.getBoolean("use_classic_taskbar", false)
-        animateIndicator = prefs.getBoolean("animate_taskbar_indicator", true)
-        useClassicViewerBar = prefs.getBoolean("classic_viewer_bar", false)
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        }
-    }
+    val hideLabels by SettingsManager.hideNavigationLabels.collectAsState()
+    val useClassicTaskbar by SettingsManager.useClassicTaskbar.collectAsState()
+    val animateIndicator by SettingsManager.animateTaskbarIndicator.collectAsState()
+    val useClassicViewerBar by SettingsManager.classicViewerBar.collectAsState()
 
     BasePreferencePage(
         title = stringResource(id = R.string.interface_and_interaction),
@@ -495,8 +735,7 @@ fun InterfaceAndInteractionPreferences(
                 icon = Icons.Outlined.VisibilityOff,
                 isChecked = hideLabels,
                 onCheckedChange = { newValue ->
-                    hideLabels = newValue
-                    prefs.edit().putBoolean("hide_navigation_labels", newValue).apply()
+                    SettingsManager.setHideNavigationLabels(newValue)
                 }
             )
 
@@ -506,8 +745,7 @@ fun InterfaceAndInteractionPreferences(
                 icon = Icons.Outlined.Dashboard,
                 isChecked = useClassicTaskbar,
                 onCheckedChange = { newValue ->
-                    useClassicTaskbar = newValue
-                    prefs.edit().putBoolean("use_classic_taskbar", newValue).apply()
+                    SettingsManager.setUseClassicTaskbar(newValue)
                 }
             )
 
@@ -517,8 +755,7 @@ fun InterfaceAndInteractionPreferences(
                 icon = Icons.Outlined.Animation,
                 isChecked = animateIndicator,
                 onCheckedChange = { newValue ->
-                    animateIndicator = newValue
-                    prefs.edit().putBoolean("animate_taskbar_indicator", newValue).apply()
+                    SettingsManager.setAnimateTaskbarIndicator(newValue)
                 }
             )
 
@@ -530,8 +767,7 @@ fun InterfaceAndInteractionPreferences(
                 isChecked = useClassicViewerBar,
                 description = stringResource(id = R.string.classic_viewer_bar_desc),
                 onCheckedChange = { newValue ->
-                    useClassicViewerBar = newValue
-                    prefs.edit().putBoolean("classic_viewer_bar", newValue).apply()
+                    SettingsManager.setClassicViewerBar(newValue)
                 }
             )
         }
@@ -826,6 +1062,8 @@ fun DownloadLanguagesBottomSheet(
                         Spacer(modifier = Modifier.height(20.dp))
                         Button(
                             onClick = { loadLanguages() },
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                             colors =
                                 ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.error,
@@ -894,6 +1132,8 @@ fun DownloadLanguagesBottomSheet(
                                         FilledTonalButton(
                                             onClick = {},
                                             enabled = false,
+                                            shape = RoundedCornerShape(20.dp),
+                                            elevation = ButtonDefaults.filledTonalButtonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                         ) {
                                             Icon(
                                                 Icons.Outlined.Check,
@@ -910,6 +1150,8 @@ fun DownloadLanguagesBottomSheet(
                                         )
                                     } else {
                                         Button(
+                                            shape = RoundedCornerShape(20.dp),
+                                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                                             onClick = {
                                                 if (!LanguageManager.isNetworkAvailable(context)) {
                                                     Toast.makeText(
@@ -1017,9 +1259,12 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
         )
     }
 
+    val effectiveTag = LanguageManager.resolveEffectiveLanguageTag(context, "system")
+    val effectiveName = LanguageManager.getDisplayName(context, effectiveTag)
+
     fun setAppLanguage(langTag: String, locale: Locale?) {
         selectedLangTag = langTag
-        prefs.edit().putString("app_language", langTag).apply()
+        prefs.edit().putString("app_language", langTag).commit()
 
         val localeListCompat = if (langTag == "system" || locale == null) {
             LocaleListCompat.getEmptyLocaleList()
@@ -1039,14 +1284,6 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                 localeManager.applicationLocales = localeList
             }
         }
-
-        val targetLocale = if (langTag == "system" || locale == null) Locale.getDefault() else locale
-        Locale.setDefault(targetLocale)
-        val config = context.resources.configuration
-        config.setLocale(targetLocale)
-        config.setLayoutDirection(targetLocale)
-        @Suppress("DEPRECATION")
-        context.resources.updateConfiguration(config, context.resources.displayMetrics)
     }
 
     if (showDownloadSheet) {
@@ -1115,9 +1352,10 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                     PreferenceSubtitle(text = stringResource(id = R.string.suggested))
                 }
 
-                item {
+                item(key = "system") {
                     PreferenceSingleChoiceItem(
                         text = stringResource(id = R.string.follow_system),
+                        description = effectiveName,
                         selected = selectedLangTag == "system",
                         onClick = { setAppLanguage("system", null) },
                     )
@@ -1128,7 +1366,7 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                     PreferenceSubtitle(text = stringResource(id = R.string.built_in_languages))
                 }
 
-                items(defaultLanguagesList) { (displayName, langTag, locale) ->
+                items(defaultLanguagesList, key = { it.second }) { (displayName, langTag, locale) ->
                     PreferenceSingleChoiceItem(
                         text = displayName,
                         selected = selectedLangTag == langTag,
@@ -1142,7 +1380,7 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                         PreferenceSubtitle(text = stringResource(id = R.string.downloaded_languages))
                     }
 
-                    items(installedCustomLanguages) { customLang ->
+                    items(installedCustomLanguages, key = { it.code }) { customLang ->
                         Surface(
                             onClick = {
                                 setAppLanguage(customLang.code, Locale.forLanguageTag(customLang.code))
@@ -1171,6 +1409,9 @@ fun LanguagesPage(onNavigateBack: () -> Unit) {
                                 IconButton(
                                     onClick = {
                                         LanguageManager.deleteCustomLanguage(context, customLang.code)
+                                        if (selectedLangTag == customLang.code) {
+                                            setAppLanguage("system", null)
+                                        }
                                         refreshCustomTrigger++
                                         Toast.makeText(
                                             context,
@@ -1225,6 +1466,21 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
         canScroll = { true },
     )
     val uriHandler = LocalUriHandler.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
+    var isStarred by remember { mutableStateOf(false) }
+    var isTransforming by remember { mutableStateOf(false) }
+
+    val containerColor by animateColorAsState(
+        targetValue = if (isStarred) Color(0xFFFFC107) else MaterialTheme.colorScheme.primary,
+        animationSpec = tween(durationMillis = 400),
+        label = "capsuleContainerColor",
+    )
+    val buttonContentColor by animateColorAsState(
+        targetValue = if (isStarred) Color(0xFF212121) else MaterialTheme.colorScheme.onPrimary,
+        animationSpec = tween(durationMillis = 400),
+        label = "capsuleContentColor",
+    )
 
     Scaffold(
         modifier = Modifier.fillMaxSize().nestedScroll(scrollBehavior.nestedScrollConnection),
@@ -1241,6 +1497,7 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
                     },
                     navigationIcon = { BackButton { onNavigateBack() } },
                     scrollBehavior = scrollBehavior,
+                    expandedHeight = TopAppBarDefaults.LargeAppBarExpandedHeight + 24.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background,
@@ -1250,95 +1507,114 @@ fun SponsorsPage(onNavigateBack: () -> Unit) {
             }
         },
         content = { values ->
-            LazyVerticalGrid(
-                modifier = Modifier.padding(horizontal = 12.dp),
-                columns = GridCells.Fixed(12),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                contentPadding = values,
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(values)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
-                item(span = { GridItemSpan(maxLineSpan) }) {
-                    Surface(
-                        shape = CardDefaults.shape,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    ) {
-                        Column(modifier = Modifier.padding(12.dp).fillMaxWidth()) {
-                            Text(
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth(),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                ) {
+                    Column(modifier = Modifier.padding(16.dp).fillMaxWidth()) {
+                        Text(
+                            modifier = Modifier
+                                .padding(bottom = 8.dp)
+                                .align(Alignment.CenterHorizontally),
+                            text = stringResource(id = R.string.msg_from_developer),
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 12.dp),
+                            verticalAlignment = Alignment.Bottom,
+                        ) {
+                            Image(
+                                painter = painterResource(id = R.drawable.developer_avatar),
+                                contentDescription = null,
                                 modifier = Modifier
-                                    .padding(bottom = 4.dp)
-                                    .align(Alignment.CenterHorizontally),
-                                text = stringResource(id = R.string.msg_from_developer),
-                                style = MaterialTheme.typography.labelLarge,
+                                    .size(48.dp)
+                                    .aspectRatio(1f, true)
+                                    .clip(CircleShape),
+                                contentScale = ContentScale.Crop,
                             )
-
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 12.dp),
-                                verticalAlignment = Alignment.Bottom,
-                            ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.developer_avatar),
-                                    contentDescription = null,
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .aspectRatio(1f, true)
-                                        .clip(CircleShape),
-                                    contentScale = ContentScale.Crop,
+                            Column(modifier = Modifier.weight(1f)) {
+                                Conversation(
+                                    modifier = Modifier.padding(bottom = 12.dp),
+                                    text = stringResource(id = R.string.sponsor_msg),
                                 )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Conversation(
-                                        modifier = Modifier.padding(bottom = 12.dp),
-                                        text = stringResource(id = R.string.sponsor_msg),
-                                    )
-                                    Conversation(
-                                        modifier = Modifier,
-                                        text = stringResource(id = R.string.sponsor_msg2),
-                                    )
-                                }
+                                Conversation(
+                                    modifier = Modifier,
+                                    text = stringResource(id = R.string.sponsor_msg2),
+                                )
                             }
+                        }
 
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.End,
+                        ) {
                             Button(
                                 onClick = {
-                                    uriHandler.openUri("https://github.com/sponsors/hamzabellouch")
-                                },
-                                contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                modifier = Modifier.align(Alignment.End),
-                            ) {
-                                Icon(
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .size(ButtonDefaults.IconSize),
-                                    imageVector = Icons.Outlined.VolunteerActivism,
-                                    contentDescription = null,
-                                )
-
-                                Text(text = stringResource(id = R.string.sponsor))
-                            }
-
-                            Spacer(modifier = Modifier.height(8.dp))
-
-                            Button(
-                                onClick = {
-                                    uriHandler.openUri("https://github.com/hamzabellouch/gallery")
+                                    if (isStarred) {
+                                        uriHandler.openUri("https://github.com/hamzabellouch/gallery")
+                                    } else if (!isTransforming) {
+                                        isTransforming = true
+                                        Toast.makeText(
+                                            context,
+                                            context.getString(R.string.sponsor_unavailable),
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                        coroutineScope.launch {
+                                            delay(2000L)
+                                            isStarred = true
+                                            isTransforming = false
+                                        }
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = Color(0xFFFFC107),
-                                    contentColor = Color(0xFF1E1E1E),
+                                    containerColor = containerColor,
+                                    contentColor = buttonContentColor,
                                 ),
                                 contentPadding = ButtonDefaults.ButtonWithIconContentPadding,
-                                modifier = Modifier.align(Alignment.End),
                             ) {
-                                Icon(
-                                    modifier = Modifier
-                                        .padding(end = 8.dp)
-                                        .size(ButtonDefaults.IconSize),
-                                    imageVector = CustomIcons.Star,
-                                    contentDescription = null,
-                                )
-
-                                Text(text = stringResource(id = R.string.star))
+                                AnimatedContent(
+                                    targetState = isStarred,
+                                    transitionSpec = {
+                                        (fadeIn(animationSpec = tween(300)) +
+                                            slideInVertically(animationSpec = tween(300)) { height ->
+                                                height
+                                            })
+                                            .togetherWith(
+                                                fadeOut(animationSpec = tween(300)) +
+                                                    slideOutVertically(animationSpec = tween(300)) { height ->
+                                                        -height
+                                                    }
+                                            )
+                                    },
+                                    label = "sponsorStarTransition",
+                                ) { starred ->
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            modifier = Modifier
+                                                .padding(end = 8.dp)
+                                                .size(ButtonDefaults.IconSize),
+                                            imageVector = if (starred) Icons.Outlined.StarBorder
+                                            else Icons.Outlined.VolunteerActivism,
+                                            contentDescription = null,
+                                        )
+                                        Text(
+                                            text = stringResource(
+                                                id = if (starred) R.string.star else R.string.sponsor
+                                            )
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1413,13 +1689,25 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
     val telegramContainer = if (isDark) Color(0xFF0F2C3D) else Color(0xFFE8F5FA)
     val telegramContent = if (isDark) Color(0xFF52B6E9) else Color(0xFF24A1DE)
 
+    val githubContainer = if (isDark) Color(0xFF161B22) else Color(0xFFF0F2F5)
+    val githubContent = if (isDark) Color(0xFFF0F6FC) else Color(0xFF24292F)
+
+    val threadsContainer = if (isDark) Color(0xFF181818) else Color(0xFFF4F4F4)
+    val threadsContent = if (isDark) Color(0xFFFFFFFF) else Color(0xFF101010)
+
+    val githubIoContainer = if (isDark) Color(0xFF0A2628) else Color(0xFFE6F7F8)
+    val githubIoContent = if (isDark) Color(0xFF2DD4BF) else Color(0xFF0F766E)
+
+    val googleContainer = if (isDark) Color(0xFF10263E) else Color(0xFFE8F0FE)
+    val googleContent = if (isDark) Color(0xFF669DF6) else Color(0xFF1A73E8)
+
     BasePreferencePage(
         title = stringResource(R.string.trouble_shooting),
         onBack = onNavigateBack,
     ) { padding ->
         LazyColumn(contentPadding = padding) {
             item {
-                val pagerState = rememberPagerState(initialPage = 0) { 11 }
+                val pagerState = rememberPagerState(initialPage = 0) { 15 }
                 Column(modifier = Modifier.fillMaxWidth()) {
                     HorizontalPager(
                         state = pagerState,
@@ -1526,32 +1814,72 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                                 contentColor = telegramContent,
                                 textColor = Color.White,
                             ) { uriHandler.openUri("https://t.me/hamzabellouch") }
+
+                            11 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.github),
+                                icon = painterResource(id = R.drawable.ic_github),
+                                description = stringResource(id = R.string.github_desc),
+                                containerColor = githubContainer,
+                                contentColor = githubContent,
+                                textColor = Color.White,
+                            ) { uriHandler.openUri("https://github.com/hamzabellouch") }
+
+                            12 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.threads),
+                                icon = painterResource(id = R.drawable.ic_threads),
+                                description = stringResource(id = R.string.threads_desc),
+                                containerColor = threadsContainer,
+                                contentColor = threadsContent,
+                                textColor = Color.White,
+                            ) { uriHandler.openUri("https://www.threads.com/hamzabellouch0") }
+
+                            13 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.github_io),
+                                icon = painterResource(id = R.drawable.ic_globe),
+                                description = stringResource(id = R.string.github_io_desc),
+                                containerColor = githubIoContainer,
+                                contentColor = githubIoContent,
+                                textColor = Color.White,
+                            ) { uriHandler.openUri("https://hamzabellouch.github.io") }
+
+                            14 -> PreferencesHintCard(
+                                title = stringResource(id = R.string.google),
+                                icon = painterResource(id = R.drawable.ic_google),
+                                description = stringResource(id = R.string.google_desc),
+                                containerColor = googleContainer,
+                                contentColor = googleContent,
+                                textColor = Color.White,
+                            ) { uriHandler.openUri("https://profile.google/@hamzabellouch") }
                         }
                     }
                     Row(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
                             .padding(bottom = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.Center,
                     ) {
-                        repeat(11) { pageIndex ->
-                            val isSelected = pagerState.currentPage == pageIndex
+                        repeat(15) { iteration ->
+                            val color = if (pagerState.currentPage == iteration) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.outlineVariant
+                            }
                             Box(
                                 modifier = Modifier
-                                    .size(if (isSelected) 8.dp else 6.dp)
+                                    .padding(2.dp)
                                     .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.outlineVariant
-                                    )
+                                    .background(color)
+                                    .size(8.dp)
                             )
                         }
                     }
                 }
             }
             item {
-                OutlinedCard(modifier = Modifier.padding(16.dp)) {
+                OutlinedCard(
+                    modifier = Modifier.padding(16.dp),
+                    shape = RoundedCornerShape(20.dp),
+                ) {
                     PreferenceInfo(
                         modifier = Modifier,
                         text = stringResource(R.string.issue_tracker_hint),
@@ -1677,11 +2005,11 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                     )
                     Spacer(modifier = Modifier.height(20.dp))
                     Surface(
-                        shape = CircleShape,
+                        shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier
-                            .clip(CircleShape)
+                            .clip(RoundedCornerShape(20.dp))
                             .clickable(
                                 role = Role.Button,
                                 onClick = {
@@ -1852,6 +2180,7 @@ fun AboutPage(
                         }
                     },
                     scrollBehavior = scrollBehavior,
+                    expandedHeight = TopAppBarDefaults.LargeAppBarExpandedHeight + 24.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background,
@@ -2025,6 +2354,7 @@ fun CreditsPage(onNavigateBack: () -> Unit) {
                     },
                     navigationIcon = { BackButton { onNavigateBack() } },
                     scrollBehavior = scrollBehavior,
+                    expandedHeight = TopAppBarDefaults.LargeAppBarExpandedHeight + 24.dp,
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = MaterialTheme.colorScheme.background,
                         scrolledContainerColor = MaterialTheme.colorScheme.background,

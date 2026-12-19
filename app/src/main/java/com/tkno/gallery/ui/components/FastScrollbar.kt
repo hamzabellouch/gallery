@@ -42,7 +42,9 @@ import com.tkno.gallery.theme.TaskbarActivePrimaryDark
 import com.tkno.gallery.theme.TaskbarActivePrimaryLight
 import com.tkno.gallery.ui.screens.home.GalleryGridLevel
 import com.tkno.gallery.util.FormatUtils
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -65,7 +67,8 @@ fun FastScrollbar(
     gridLevel: GalleryGridLevel = GalleryGridLevel.Large,
     columnCount: Int = 3,
     rowsPerCycle: Int = 50, // Kept for API compatibility
-    accentColor: Color? = null
+    accentColor: Color? = null,
+    onFastScrollStateChange: (Boolean) -> Unit = {}
 ) {
     if (mediaItems.isEmpty() && (groupedMedia == null || groupedMedia.isEmpty())) return
 
@@ -137,15 +140,34 @@ fun FastScrollbar(
     // Drag offset tracking
     var dragProgress by remember { mutableFloatStateOf(0f) }
     val targetIndexState = remember { mutableIntStateOf(0) }
+    var isFastScrubbing by remember { mutableStateOf(false) }
 
-    // High-efficiency, Frame-Synced Scroll Dispatcher without Job-cancelling thrash
+    LaunchedEffect(isFastScrubbing) {
+        onFastScrollStateChange(isFastScrubbing)
+    }
+
+    // High-efficiency, Frame-Synced & Conflated Scroll Dispatcher:
+    // - .conflate() skips intermediate scroll targets when dragging fast, jumping directly to the latest position
+    // - withFrameNanos{} paces scrollToItem to at most once per display frame so touch input never stutters
+    // - Settles isFastScrubbing back to false after 120ms of pause so thumbnails load even while holding the thumb
     LaunchedEffect(isDragging) {
         if (isDragging) {
+            var settleJob: Job? = null
             snapshotFlow { targetIndexState.intValue }
                 .distinctUntilChanged()
+                .conflate()
                 .collect { targetIndex ->
+                    isFastScrubbing = true
+                    settleJob?.cancel()
+                    settleJob = launch {
+                        delay(120)
+                        isFastScrubbing = false
+                    }
                     gridState.scrollToItem(targetIndex, 0)
+                    withFrameNanos { }
                 }
+        } else {
+            isFastScrubbing = false
         }
     }
 
@@ -260,12 +282,14 @@ fun FastScrollbar(
                                 }
                             },
                             onDragEnd = {
+                                isFastScrubbing = false
                                 scope.launch {
                                     delay(50)
                                     isDragging = false
                                 }
                             },
                             onDragCancel = {
+                                isFastScrubbing = false
                                 isDragging = false
                             },
                             onVerticalDrag = { change, dragAmount ->

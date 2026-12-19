@@ -76,6 +76,15 @@
     <string name="bluesky">بلوسكاي</string>
     <string name="bluesky_desc">تابع المطور على بلوسكاي لمزيد من التحديثات</string>
     <string name="telegram_channel_desc">تابع المطور على تليجرام لمزيد من التحديثات</string>
+    <string name="github">GitHub</string>
+    <string name="github_desc">تابع المطور على GitHub لمزيد من التحديثات</string>
+    <string name="threads">Threads</string>
+    <string name="threads_desc">تابع المطور على Threads لمزيد من التحديثات</string>
+    <string name="github_io">Github.io</string>
+    <string name="github_io_desc">زيارة موقع المطور الشخصي ومعرض أعماله</string>
+    <string name="google">Google</string>
+    <string name="google_desc">تابع المطور على Google لمزيد من التحديثات</string>
+    <string name="sponsor_unavailable">الرعاية غير متوفرة حالياً</string>
     <string name="msg_from_developer">رسالة من المطور</string>
     <string name="sponsor_msg2">شكراً جزيلاً لك!</string>
     <string name="proceed">متابعة</string>
@@ -294,6 +303,20 @@
     <string name="animate_taskbar_indicator">تحريك المؤشر</string>
     <string name="animate_taskbar_indicator_desc">تحريك مؤشر الكبسولة الانزلاقي عند التبديل بين علامات التبويب</string>
     <string name="media_viewer">عارض الوسائط</string>
+    <string name="ambient_glow">تأثير التوهج المحيطي (Glow)</string>
+    <string name="ambient_glow_desc">عرض توهج ملون ديناميكي خلف الصور والفيديوهات بدلاً من الخلفية السوداء</string>
+    <string name="video_seek_duration">مدة التقديم والإرجاع</string>
+    <string name="seek_5_seconds">5 ثوانٍ</string>
+    <string name="seek_10_seconds">10 ثوانٍ</string>
+    <string name="seek_30_seconds">30 ثانية</string>
+    <string name="video_scrubber_shape">شكل مؤشر التقدم</string>
+    <string name="video_scrubber_shape_desc">تخصيص شكل النقطة/المؤشر على شريط تقدم الفيديو</string>
+    <string name="scrubber_shape_circle">دائرة</string>
+    <string name="scrubber_shape_star">نجمة</string>
+    <string name="scrubber_shape_triangle">مثلث</string>
+    <string name="scrubber_shape_square">مربع</string>
+    <string name="wide_video_progress_bar">شريط التقدم الكبسولي العريض</string>
+    <string name="wide_video_progress_bar_desc">عرض شريط تقدم عريض بتصميم كبسولي في مشغل الفيديو، أو استخدام شريط نحيف عند الإيقاف</string>
     <string name="show_resolution_badges">إظهار شارات الدقة</string>
     <string name="show_resolution_badges_desc">عرض أيقونات الدقة (مثل 4K و Full HD) على بطاقات الصور والفيديوهات</string>
     <string name="card_rounded_corners">حواف البطاقات المنحنية</string>
@@ -337,4 +360,64 @@
     <string name="onboarding_level_up_desc">تجربة معرض نقية خالية من الإعلانات تماماً، بدون أي تتبع أو إرسال بيانات، مع خصوصية تامة لذكرياتك على جهازك.</string>
     <string name="not_now">ليس الآن</string>
     <string name="lets_go">لنبدأ</string>
+    <!-- Viewer 3-dots Menu & Actions -->
+    <string name="details">تفاصيل</string>
+    <string name="copy_to_clipboard">نسخ إلى الحافظة</string>
+    <string name="copied_to_clipboard">تم النسخ إلى الحافظة</string>
+    <string name="copy_failed">فشل النسخ إلى الحافظة</string>
+    <string name="set_as_wallpaper">تعيين كخلفية</string>
+    <string name="wallpaper_home_screen">الشاشة الرئيسية</string>
+    <string name="wallpaper_lock_screen">شاشة القفل</string>
+    <string name="wallpaper_both">شاشة القفل والرئيسية</string>
+    <string name="wallpaper_blur_background">خلفية ضبابية</string>
+    <string name="wallpaper_blur_desc">تطبيق تأثير التمويه الضبابي على الخلفية</string>
+    <string name="setting_wallpaper">جاري تعيين الخلفية…</string>
+    <string name="wallpaper_set_success">تم تعيين الخلفية بنجاح</string>
+    <string name="wallpaper_set_error">فشل تعيين الخلفية</string>
+    <string name="print">طباعة</string>
+    <string name="print_not_supported">الطباعة غير مدعومة على هذا الجهاز</string>
+    <string name="print_failed">فشلت عملية الطباعة</string>
+
+    <!-- Multi-selection actions -->
+    <string name="select_all">تحديد الكل</string>
+    <string name="deselect_all">إلغاء تحديد الكل</string>
+    <string name="favorite">تفضيل</string>
+    <string name="unfavorite">إزالة من المفضلة</string>
+    <string name="added_to_favorites">تمت الإضافة إلى المفضلة</string>
+    <string name="removed_from_favorites">تمت الإزالة من المفضلة</string>
+
+    <!-- Live Text OCR -->
+    <string name="live_text">النص المباشر</string>
+    <string name="scanning_text">جاري مسح النص…</string>
+    <string name="no_text_found">لم يتم العثور على نص</string>
+    <string name="words_detected">تم اكتشاف %1$d كلمة</string>
+    <string name="copy">نسخ</string>
+
+    <!-- Menu actions -->
+    <string name="select_items">تحديد عناصر</string>
+    <string name="trash">سلة المحذوفات</string>
+    <string name="export_favorites">تصدير المفضلة</string>
+    <string name="import_favorites">استيراد المفضلة</string>
+    <string name="no_favorites_to_export">لا توجد عناصر مفضلة لتصديرها</string>
+
+    <!-- What's New Dialog -->
+    <string name="whats_new_release_date">8 ديسمبر 2026</string>
+    <string name="whats_new_recent_updates">أحدث التحديثات والتحسينات</string>
+    <string name="whats_new_item_performance">كما هو الحال دائمًا، قمنا بتضمين تحسينات في الأداء لتجربة تطبيق أفضل. شكرًا لاختيارك Gallery!</string>
+    <string name="release_notes">ملاحظات الإصدار</string>
+
+    <!-- Auto Update -->
+    <string name="official_release">الإصدار الرسمي</string>
+    <string name="beta">بيتا</string>
+    <string name="run_in_background">التشغيل في الخلفية</string>
+    <string name="check_update_failed">فشل التحقق من وجود تحديث جديد</string>
+    <string name="file_unavailable">هذا الملف لم يعد متاحاً</string>
+    <string name="update_downloaded_title">تم تنزيل التحديث</string>
+    <string name="update_downloaded_desc">تم تنزيل التحديث (%1$s) وهو جاهز للتثبيت. اضغط للتثبيت.</string>
+    <string name="install_update">تثبيت التحديث</string>
+    <string name="update_channel_desc">ثبّت الإصدارات التجريبية لمعاينة الميزات والتغييرات الجديدة.\n\nقد تكون هناك بعض المشاكل في الاستقرار في هذه الإصدارات، لذا لا تتردد في إرسال ملاحظاتك لمساعدتنا على تحسين التطبيق مستقبلاً.</string>
+    <string name="update_notification_channel_name">تحديثات التطبيق</string>
+    <string name="update_notification_channel_desc">إشعارات حول توفر إصدارات وتحديثات جديدة للتطبيق</string>
+    <string name="update_available_title">يتوفر تحديث جديد: %s</string>
+    <string name="update_available_desc">يتوفر إصدار جديد من تطبيق Gallery. اضغط هنا للتنزيل والتثبيت.</string>
 </resources>

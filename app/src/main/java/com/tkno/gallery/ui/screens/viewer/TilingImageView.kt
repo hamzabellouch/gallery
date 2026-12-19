@@ -94,7 +94,8 @@ fun TilingImageView(
     resetZoomTrigger: Int = 0,
     onTap: () -> Unit = {},
     onSwipeUp: () -> Unit = {},
-    onScaleChanged: (Float) -> Unit = {}
+    onScaleChanged: (Float) -> Unit = {},
+    onZoomStateChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -108,12 +109,20 @@ fun TilingImageView(
 
     LaunchedEffect(resetZoomTrigger) {
         if (resetZoomTrigger > 0) {
+            onZoomStateChanged(false)
             coroutineScope.launch {
                 launch { scaleAnimatable.animateTo(1f, tween(250, easing = FastOutSlowInEasing)) }
                 launch { offsetXAnimatable.animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
                 launch { offsetYAnimatable.animateTo(0f, tween(250, easing = FastOutSlowInEasing)) }
             }
         }
+    }
+
+    LaunchedEffect(imageUri) {
+        scaleAnimatable.snapTo(1f)
+        offsetXAnimatable.snapTo(0f)
+        offsetYAnimatable.snapTo(0f)
+        onZoomStateChanged(false)
     }
 
     LaunchedEffect(currentScale) {
@@ -397,6 +406,10 @@ fun TilingImageView(
             var isVerticalSwipe = false
             var totalDeltaY = 0f
 
+            var gestureScale = scaleAnimatable.value
+            var gestureOffsetX = offsetXAnimatable.value
+            var gestureOffsetY = offsetYAnimatable.value
+
             do {
                 val event = awaitPointerEvent()
                 val pointerCount = event.changes.size
@@ -407,14 +420,14 @@ fun TilingImageView(
                     val panChange = event.calculatePan()
                     val centroid = event.calculateCentroid(useCurrent = false)
 
-                    if (zoomChange != 1f || panChange != Offset.Zero) {
-                        event.changes.forEach { it.consume() }
+                    // Consume all pointer changes during multi-touch so parent pager never intercepts
+                    event.changes.forEach { it.consume() }
 
-                        val oldScale = scaleAnimatable.value
-                        val newScale = (oldScale * zoomChange).coerceIn(1f, 15f)
+                    if (zoomChange != 1f || panChange != Offset.Zero) {
+                        val newScale = (gestureScale * zoomChange).coerceIn(1f, 15f)
 
                         val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
-                        val oldOffset = Offset(offsetXAnimatable.value, offsetYAnimatable.value)
+                        val oldOffset = Offset(gestureOffsetX, gestureOffsetY)
 
                         // Natural pinch-to-zoom tracking around touch centroid
                         val newOffsetRaw = oldOffset + panChange + (center + oldOffset - centroid) * (zoomChange - 1f)
@@ -431,6 +444,10 @@ fun TilingImageView(
                             bitmapHeight = bmpH
                         )
 
+                        gestureScale = newScale
+                        gestureOffsetX = clampedOffset.x
+                        gestureOffsetY = clampedOffset.y
+
                         coroutineScope.launch {
                             scaleAnimatable.snapTo(newScale)
                             offsetXAnimatable.snapTo(clampedOffset.x)
@@ -445,12 +462,12 @@ fun TilingImageView(
                         isDragging = true
                     }
 
-                    if (scaleAnimatable.value > 1.05f) {
+                    if (gestureScale > 1.05f) {
                         // Panning zoomed image
                         if (panChange != Offset.Zero) {
                             event.changes.forEach { it.consume() }
 
-                            val oldOffset = Offset(offsetXAnimatable.value, offsetYAnimatable.value)
+                            val oldOffset = Offset(gestureOffsetX, gestureOffsetY)
                             val newOffsetRaw = oldOffset + panChange
 
                             val bmpW = if (imageWidth > 0) imageWidth.toFloat() else containerSize.width
@@ -458,12 +475,15 @@ fun TilingImageView(
 
                             val clampedOffset = clampOffset(
                                 currentOffset = newOffsetRaw,
-                                currentScale = scaleAnimatable.value,
+                                currentScale = gestureScale,
                                 viewWidth = containerSize.width,
                                 viewHeight = containerSize.height,
                                 bitmapWidth = bmpW,
                                 bitmapHeight = bmpH
                             )
+
+                            gestureOffsetX = clampedOffset.x
+                            gestureOffsetY = clampedOffset.y
 
                             coroutineScope.launch {
                                 offsetXAnimatable.snapTo(clampedOffset.x)
@@ -493,7 +513,35 @@ fun TilingImageView(
 
             if (isVerticalSwipe && totalDeltaY < -60f) {
                 onSwipeUp()
-            } else if (!hasMultiTouch && !isDragging && duration < 320 && totalMovement <= maxTapDistance) {
+            } else if (hasMultiTouch) {
+                if (gestureScale < 1.05f) {
+                    activeAnimationJob = coroutineScope.launch {
+                        launch {
+                            scaleAnimatable.animateTo(
+                                targetValue = 1f,
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                            )
+                        }
+                        launch {
+                            offsetXAnimatable.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                            )
+                        }
+                        launch {
+                            offsetYAnimatable.animateTo(
+                                targetValue = 0f,
+                                animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing)
+                            )
+                        }
+                    }
+                    onZoomStateChanged(false)
+                } else {
+                    onZoomStateChanged(true)
+                }
+            } else if (isDragging) {
+                onZoomStateChanged(gestureScale > 1.05f)
+            } else if (duration < 320 && totalMovement <= maxTapDistance) {
                 val now = System.currentTimeMillis()
                 if (now - lastTapTime < 320 && (downPos - lastTapPosition).getDistance() < maxTapDistance * 2.5f) {
                     // Double Tap: animate smoothly between 1x and 3.5x
@@ -535,6 +583,7 @@ fun TilingImageView(
                                 animationSpec = tween(durationMillis = 280, easing = FastOutSlowInEasing)
                             )
                         }
+                        onZoomStateChanged(targetScale > 1.05f)
                     }
                 } else {
                     // First tap: schedule single tap after short delay to allow potential double tap
@@ -582,65 +631,72 @@ fun TilingImageView(
                 .fillMaxSize()
                 .onGloballyPositioned { coordinates ->
                     containerSize = coordinates.size.toSize()
-                },
+                }
+                .then(gestureModifier),
             contentAlignment = Alignment.Center
         ) {
-            // Instant 0ms Thumbnail Base Layer (Shows until downsampled baseBitmap is ready)
-            if (baseBitmap == null) {
-                AsyncImage(
-                    model = thumbnailRequest,
-                    contentDescription = null,
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
+            val baseBmp = baseBitmap
+            val showTiles = currentScale > 1.05f && baseBmp != null && !baseBmp.isRecycled
 
-            // High-Performance Subsampling Canvas for Crisp 4K/8K/16K Deep Zoom
-            Canvas(
+            // Instant 0ms Thumbnail Base Layer (Rock-solid, continuous 0ms rendering from Coil memory cache)
+            AsyncImage(
+                model = thumbnailRequest,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
-                    .then(gestureModifier)
-            ) {
-                val baseBmp = baseBitmap
-                val canvasWidth = size.width
-                val canvasHeight = size.height
+                    .graphicsLayer {
+                        scaleX = currentScale
+                        scaleY = currentScale
+                        translationX = currentOffset.x
+                        translationY = currentOffset.y
+                        alpha = if (showTiles) 0f else 1f
+                    }
+            )
 
-                val fullW = if (imageWidth > 0) imageWidth.toFloat() else (baseBmp?.width?.toFloat() ?: canvasWidth)
-                val fullH = if (imageHeight > 0) imageHeight.toFloat() else (baseBmp?.height?.toFloat() ?: canvasHeight)
+            // High-Performance Subsampling Canvas for Crisp 4K/8K/16K Deep Zoom
+            if (showTiles) {
+                Canvas(
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    val canvasWidth = size.width
+                    val canvasHeight = size.height
 
-                val baseScale = minOf(canvasWidth / fullW, canvasHeight / fullH)
-                val dx = (canvasWidth - fullW * baseScale) / 2f
-                val dy = (canvasHeight - fullH * baseScale) / 2f
+                    val fullW = if (imageWidth > 0) imageWidth.toFloat() else baseBmp.width.toFloat()
+                    val fullH = if (imageHeight > 0) imageHeight.toFloat() else baseBmp.height.toFloat()
 
-                translate(left = currentOffset.x, top = currentOffset.y) {
-                    scale(scale = currentScale, pivot = center) {
-                        translate(left = dx, top = dy) {
-                            // 1. Draw Base Preview Layer
-                            if (baseBmp != null && !baseBmp.isRecycled) {
+                    val baseScale = minOf(canvasWidth / fullW, canvasHeight / fullH)
+                    val dx = (canvasWidth - fullW * baseScale) / 2f
+                    val dy = (canvasHeight - fullH * baseScale) / 2f
+
+                    translate(left = currentOffset.x, top = currentOffset.y) {
+                        scale(scale = currentScale, pivot = center) {
+                            translate(left = dx, top = dy) {
+                                // 1. Draw Base Preview Layer
                                 val baseScaleX = (fullW * baseScale) / baseBmp.width.toFloat()
                                 val baseScaleY = (fullH * baseScale) / baseBmp.height.toFloat()
                                 scale(scaleX = baseScaleX, scaleY = baseScaleY, pivot = Offset.Zero) {
                                     drawImage(image = baseBmp.asImageBitmap())
                                 }
-                            }
 
-                            // 2. Draw Subsampled High-Resolution Region Tiles (for crisp 4K/8K/16K detail on zoom)
-                            if (currentScale > 1.15f) {
-                                for (tile in visibleTiles) {
-                                    val tileBmp = tile.bitmap
-                                    if (!tileBmp.isRecycled) {
-                                        val tileX = tile.rect.left * baseScale
-                                        val tileY = tile.rect.top * baseScale
-                                        val tileW = tile.rect.width() * baseScale
-                                        val tileH = tile.rect.height() * baseScale
+                                // 2. Draw Subsampled High-Resolution Region Tiles (for crisp 4K/8K/16K detail on zoom)
+                                if (currentScale > 1.15f) {
+                                    for (tile in visibleTiles) {
+                                        val tileBmp = tile.bitmap
+                                        if (!tileBmp.isRecycled) {
+                                            val tileX = tile.rect.left * baseScale
+                                            val tileY = tile.rect.top * baseScale
+                                            val tileW = tile.rect.width() * baseScale
+                                            val tileH = tile.rect.height() * baseScale
 
-                                        translate(left = tileX, top = tileY) {
-                                            scale(
-                                                scaleX = tileW / tileBmp.width.toFloat(),
-                                                scaleY = tileH / tileBmp.height.toFloat(),
-                                                pivot = Offset.Zero
-                                            ) {
-                                                drawImage(image = tileBmp.asImageBitmap())
+                                            translate(left = tileX, top = tileY) {
+                                                scale(
+                                                    scaleX = tileW / tileBmp.width.toFloat(),
+                                                    scaleY = tileH / tileBmp.height.toFloat(),
+                                                    pivot = Offset.Zero
+                                                ) {
+                                                    drawImage(image = tileBmp.asImageBitmap())
+                                                }
                                             }
                                         }
                                     }

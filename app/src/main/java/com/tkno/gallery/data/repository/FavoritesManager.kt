@@ -34,6 +34,27 @@ class FavoritesManager(context: Context) {
         _favoriteUris.value = current
     }
 
+    fun removeFavorites(uriStrings: Collection<String>) {
+        if (uriStrings.isEmpty()) return
+        val current = _favoriteUris.value.toMutableSet()
+        current.removeAll(uriStrings.toSet())
+        prefs.edit().putStringSet("favorite_uris", current).apply()
+        _favoriteUris.value = current
+    }
+
+    fun toggleFavorites(uriStrings: Collection<String>) {
+        if (uriStrings.isEmpty()) return
+        val current = _favoriteUris.value.toMutableSet()
+        val allContained = uriStrings.all { current.contains(it) }
+        if (allContained) {
+            current.removeAll(uriStrings.toSet())
+        } else {
+            current.addAll(uriStrings)
+        }
+        prefs.edit().putStringSet("favorite_uris", current).apply()
+        _favoriteUris.value = current
+    }
+
     fun isFavorite(uriString: String): Boolean {
         return _favoriteUris.value.contains(uriString)
     }

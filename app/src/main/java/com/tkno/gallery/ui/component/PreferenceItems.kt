@@ -133,6 +133,7 @@ fun PreferenceItem(
 fun PreferenceSingleChoiceItem(
     modifier: Modifier = Modifier,
     text: String,
+    description: String? = null,
     selected: Boolean,
     contentPadding: PaddingValues = PaddingValues(horizontal = 8.dp, vertical = 16.dp),
     selectedColor: Color? = null,
@@ -155,6 +156,15 @@ fun PreferenceSingleChoiceItem(
                     color = if (selected) (selectedColor ?: MaterialTheme.colorScheme.primary) else MaterialTheme.colorScheme.onSurface,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if (!description.isNullOrEmpty()) {
+                    Text(
+                        text = description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             RadioButton(
                 selected = selected,
@@ -231,7 +241,7 @@ fun PreferenceSwitch(
     description: String? = null,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    isChecked: Boolean = true,
+    isChecked: Boolean = false,
     thumbContent: (@Composable () -> Unit)? = rememberThumbContent(isChecked = isChecked),
     onCheckedChange: ((Boolean) -> Unit)? = null,
     onClick: (() -> Unit) = {},
@@ -397,7 +407,7 @@ fun PreferencesHintCard(
                     Text(
                         text = title,
                         maxLines = 1,
-                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp),
+                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = FontWeight.Normal),
                         color = textColor,
                     )
                     if (description != null)

@@ -2,10 +2,12 @@ package com.tkno.gallery.ui.screens.player
 
 import android.app.Activity
 import android.app.PictureInPictureParams
+import android.content.BroadcastReceiver
 import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -15,8 +17,10 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import android.util.Rational
+import android.view.LayoutInflater
 import android.view.Surface
 import android.view.SurfaceView
+import android.view.View
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -40,12 +44,19 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.LayoutDirection
+import com.tkno.gallery.ui.components.AmbientGlowBackground
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -53,7 +64,11 @@ import com.tkno.gallery.theme.DarkCapsuleSurface
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
@@ -63,6 +78,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.app.PictureInPictureModeChangedInfo
+import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -76,10 +92,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.tkno.gallery.R
 import com.tkno.gallery.data.model.MediaItem
+import com.tkno.gallery.data.repository.SettingsManager
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.ScrubberThumb
 import com.tkno.gallery.util.FormatUtils
+import com.tkno.gallery.util.PipUtils
 import com.tkno.gallery.util.VideoEngineManager
+import com.tkno.gallery.util.VideoFrameCaptureUtils
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -92,75 +113,6 @@ private fun Context.findActivity(): Activity? {
         ctx = ctx.baseContext
     }
     return null
-}
-
-private fun enterPip(context: Context, videoWidth: Int = 0, videoHeight: Int = 0) {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        val activity = context.findActivity() ?: return
-        val builder = PictureInPictureParams.Builder()
-        if (videoWidth > 0 && videoHeight > 0) {
-            val aspectRatio = Rational(videoWidth, videoHeight)
-            val floatRatio = aspectRatio.toFloat()
-            if (floatRatio in 0.418f..2.39f) {
-                builder.setAspectRatio(aspectRatio)
-            }
-        }
-        try {
-            activity.enterPictureInPictureMode(builder.build())
-        } catch (e: Exception) {
-            e.printStackTrace()
-        }
-    }
-}
-
-private suspend fun captureAndSaveFrame(
-    context: Context,
-    videoUri: Uri,
-    currentPositionMs: Long
-): Boolean = withContext(Dispatchers.IO) {
-    var retriever: MediaMetadataRetriever? = null
-    try {
-        retriever = MediaMetadataRetriever()
-        retriever.setDataSource(context, videoUri)
-        val timeUs = currentPositionMs.coerceAtLeast(0L) * 1000L
-
-        var bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST)
-        if (bitmap == null) {
-            bitmap = retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-        }
-        if (bitmap == null) return@withContext false
-
-        val filename = "FRAME_${System.currentTimeMillis()}.jpg"
-        val contentValues = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, filename)
-            put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/Gallery")
-                put(MediaStore.Images.Media.IS_PENDING, 1)
-            }
-        }
-
-        val resolver = context.contentResolver
-        val imageUri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues) ?: return@withContext false
-
-        resolver.openOutputStream(imageUri)?.use { stream ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 95, stream)
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            contentValues.clear()
-            contentValues.put(MediaStore.Images.Media.IS_PENDING, 0)
-            resolver.update(imageUri, contentValues, null, null)
-        }
-        true
-    } catch (e: Exception) {
-        e.printStackTrace()
-        false
-    } finally {
-        try {
-            retriever?.release()
-        } catch (_: Exception) {}
-    }
 }
 
 @Composable
@@ -183,8 +135,16 @@ fun ShortsPlayerScreen(
     }
 
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coroutineScope = rememberCoroutineScope()
     val activity = remember(context) { context.findActivity() as? ComponentActivity }
+
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scrubberShape by SettingsManager.videoScrubberShape.collectAsState()
+    val capsuleBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
+    val capsuleContent = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val capsuleElevation = if (isDark) 0.dp else 4.dp
 
     var isInPipMode by remember {
         mutableStateOf(
@@ -240,27 +200,37 @@ fun ShortsPlayerScreen(
     fun deleteItem(item: MediaItem) {
         pendingDeleteItem = item
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intentSender = MediaStore.createTrashRequest(
-                    context.contentResolver,
-                    listOf(item.uri),
-                    true
-                ).intentSender
-                deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
-                e.printStackTrace()
-                pendingDeleteItem = null
+            coroutineScope.launch {
+                try {
+                    val intentSender = withContext(Dispatchers.IO) {
+                        MediaStore.createTrashRequest(
+                            context.contentResolver,
+                            listOf(item.uri),
+                            true
+                        ).intentSender
+                    }
+                    deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    pendingDeleteItem = null
+                }
             }
         } else {
-            try {
-                val rows = context.contentResolver.delete(item.uri, null, null)
-                if (rows > 0) {
-                    onDeleteMediaItem?.invoke(item)
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val rows = context.contentResolver.delete(item.uri, null, null)
+                    withContext(Dispatchers.Main) {
+                        if (rows > 0) {
+                            onDeleteMediaItem?.invoke(item)
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        pendingDeleteItem = null
+                    }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            } finally {
-                pendingDeleteItem = null
             }
         }
     }
@@ -274,12 +244,11 @@ fun ShortsPlayerScreen(
         context.startActivity(Intent.createChooser(shareIntent, "Share Video"))
     }
 
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
+            .clipToBounds()
+            .background(Color.Black)
     ) {
         VerticalPager(
             state = pagerState,
@@ -306,10 +275,10 @@ fun ShortsPlayerScreen(
         if (!isInPipMode) {
             Surface(
                 shape = CircleShape,
-                color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f) else MaterialTheme.colorScheme.background.copy(alpha = 0.94f),
-                contentColor = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                color = capsuleBg,
+                contentColor = capsuleContent,
                 tonalElevation = 0.dp,
-                shadowElevation = if (isDark) 0.dp else 6.dp,
+                shadowElevation = capsuleElevation,
                 modifier = Modifier
                     .statusBarsPadding()
                     .padding(start = 16.dp, top = 8.dp)
@@ -323,7 +292,7 @@ fun ShortsPlayerScreen(
                     Icon(
                         imageVector = CustomIcons.ChevronLeft,
                         contentDescription = "Back",
-                        tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
+                        tint = capsuleContent,
                         modifier = Modifier.size(24.dp)
                     )
                 }
@@ -344,7 +313,13 @@ private fun ShortsVideoPageItem(
     onShareClick: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val scrubberShape by SettingsManager.videoScrubberShape.collectAsState()
+    val capsuleBg = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
+    val capsuleContent = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val capsuleElevation = if (isDark) 0.dp else 4.dp
     val context = LocalContext.current
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
     val coroutineScope = rememberCoroutineScope()
     val primaryAccent = MaterialTheme.colorScheme.primary
 
@@ -361,8 +336,26 @@ private fun ShortsVideoPageItem(
     var videoFps by remember { mutableFloatStateOf(0f) }
     var isFirstFrameRendered by remember { mutableStateOf(false) }
     var isCapturingFrame by remember { mutableStateOf(false) }
+    var currentSurfaceView by remember { mutableStateOf<View?>(null) }
     var showPlayPauseIndicator by remember { mutableStateOf(false) }
-    var showMorePopup by remember { mutableStateOf(false) }
+    var isCapsuleExpanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(isCurrentPage) {
+        if (!isCurrentPage) {
+            isCapsuleExpanded = false
+        }
+    }
+
+    LaunchedEffect(isInPipMode) {
+        isCapsuleExpanded = false
+    }
+
+    LaunchedEffect(isCapsuleExpanded) {
+        if (isCapsuleExpanded) {
+            delay(4000L)
+            isCapsuleExpanded = false
+        }
+    }
 
     // Double-tap heart pop animation states
     val heartScale = remember { Animatable(0f) }
@@ -472,6 +465,46 @@ private fun ShortsVideoPageItem(
         }
     }
 
+    DisposableEffect(context, exoPlayer, isCurrentPage) {
+        if (isCurrentPage && exoPlayer != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action == PipUtils.ACTION_PIP_CONTROL) {
+                        if (exoPlayer.isPlaying) {
+                            exoPlayer.pause()
+                        } else {
+                            if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                                exoPlayer.seekTo(0)
+                            }
+                            exoPlayer.play()
+                        }
+                    }
+                }
+            }
+            val filter = IntentFilter(PipUtils.ACTION_PIP_CONTROL)
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                filter,
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+            onDispose {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (_: Exception) {}
+                PipUtils.disableAutoPip(context)
+            }
+        } else {
+            onDispose {}
+        }
+    }
+
+    LaunchedEffect(isPlaying, videoWidth, videoHeight, isCurrentPage) {
+        if (isCurrentPage && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            PipUtils.updatePipParams(context, isPlaying, videoWidth, videoHeight)
+        }
+    }
+
     LaunchedEffect(isPlaying, isCurrentPage) {
         if (isCurrentPage && exoPlayer != null) {
             while (isPlaying) {
@@ -485,7 +518,7 @@ private fun ShortsVideoPageItem(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
+            .clipToBounds()
             .pointerInput(exoPlayer, item.isFavorite) {
                 detectTapGestures(
                     onDoubleTap = {
@@ -511,22 +544,31 @@ private fun ShortsVideoPageItem(
                 )
             }
     ) {
+        // Ambient Glow Background reflecting the video colors
+        AmbientGlowBackground(
+            mediaUri = item.uri,
+            modifier = Modifier.fillMaxSize()
+        )
+
         if (isCurrentPage && exoPlayer != null) {
             AndroidView(
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    (LayoutInflater.from(ctx).inflate(R.layout.view_video_player, null, false) as PlayerView).apply {
                         player = exoPlayer
                         useController = false
                         keepScreenOn = true
                         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        setShutterBackgroundColor(if (isDark) android.graphics.Color.BLACK else android.graphics.Color.TRANSPARENT)
+                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         setOnTouchListener { _, _ -> false }
 
                         val videoSurface = videoSurfaceView
-                        if (videoSurface is SurfaceView) {
-                            videoSurface.holder.setKeepScreenOn(true)
-                            videoSurface.setZOrderOnTop(false)
+                        if (videoSurface != null) {
+                            currentSurfaceView = videoSurface
+                            if (videoSurface is SurfaceView) {
+                                videoSurface.holder.setKeepScreenOn(true)
+                            }
                         }
                     }
                 },
@@ -534,17 +576,26 @@ private fun ShortsVideoPageItem(
                     if (playerView.player != exoPlayer) {
                         playerView.player = exoPlayer
                     }
+                    val videoSurface = playerView.videoSurfaceView
+                    if (videoSurface != null && currentSurfaceView != videoSurface) {
+                        currentSurfaceView = videoSurface
+                    }
                 },
                 modifier = Modifier.fillMaxSize()
             )
         }
 
-        // Mask initial surface
-        if (!isFirstFrameRendered && isCurrentPage) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
+        // Continuous video thumbnail placeholder during swiping and before first frame is rendered
+        if (!isFirstFrameRendered || !isCurrentPage) {
+            AsyncImage(
+                model = ImageRequest.Builder(context)
+                    .data(item.uri)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .build(),
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
             )
         }
 
@@ -665,14 +716,6 @@ private fun ShortsVideoPageItem(
                     tint = actionButtonTint,
                     onClick = onShareClick
                 )
-
-                // 5. More (Three horizontal dots)
-                TikTokActionButton(
-                    icon = CustomIcons.MoreHoriz,
-                    label = "More",
-                    tint = actionButtonTint,
-                    onClick = { showMorePopup = true }
-                )
             }
         }
 
@@ -698,18 +741,32 @@ private fun ShortsVideoPageItem(
                 )
 
                 // Slider Progress Bar (lowered close to the bottom edge)
+                val sliderValue = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f
+                val sliderState = remember { androidx.compose.material3.SliderState(value = sliderValue) }
+                sliderState.value = sliderValue
                 Slider(
-                    value = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f,
+                    state = sliderState,
                     onValueChange = { fraction ->
                         val newPosition = (fraction * durationMs).toLong()
                         exoPlayer?.seekTo(newPosition)
                         currentPositionMs = newPosition
                     },
                     thumb = {
-                        SliderDefaults.Thumb(
-                            interactionSource = remember { MutableInteractionSource() },
-                            thumbSize = DpSize(12.dp, 12.dp),
-                            colors = SliderDefaults.colors(thumbColor = primaryAccent)
+                        ScrubberThumb(
+                            shape = scrubberShape,
+                            color = primaryAccent,
+                            size = 14.dp
+                        )
+                    },
+                    track = { sliderState ->
+                        SliderDefaults.Track(
+                            sliderState = sliderState,
+                            colors = SliderDefaults.colors(
+                                thumbColor = primaryAccent,
+                                activeTrackColor = primaryAccent,
+                                inactiveTrackColor = inactiveTrackColor
+                            ),
+                            modifier = Modifier.height(4.dp)
                         )
                     },
                     colors = SliderDefaults.colors(
@@ -724,182 +781,181 @@ private fun ShortsVideoPageItem(
             }
         }
 
-        // "More" Floating Card Popup Dialog (Styled after CustomizerBottomSheetDialog)
-        if (showMorePopup && !isInPipMode) {
-            Dialog(
-                onDismissRequest = { showMorePopup = false },
-                properties = DialogProperties(
-                    usePlatformDefaultWidth = false,
-                    dismissOnBackPress = true,
-                    dismissOnClickOutside = true
-                )
-            ) {
-                Box(
+        // Click outside scrim to collapse capsule
+        if (isCapsuleExpanded && !isInPipMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { isCapsuleExpanded = false }
+                    )
+            )
+        }
+
+        // Top-Right Floating Action Capsule / Circle (More Options)
+        if (!isInPipMode) {
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Surface(
+                    shape = CircleShape,
+                    color = capsuleBg,
+                    contentColor = capsuleContent,
+                    shadowElevation = capsuleElevation,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = { showMorePopup = false }
-                        ),
-                    contentAlignment = Alignment.BottomCenter
+                        .statusBarsPadding()
+                        .padding(end = 16.dp, top = 8.dp)
+                        .height(44.dp)
+                        .align(Alignment.TopEnd)
+                        .animateContentSize(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
                 ) {
-                    Surface(
-                        color = if (isDark) MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.5f) else MaterialTheme.colorScheme.background.copy(alpha = 0.96f),
-                        shape = RoundedCornerShape(28.dp),
-                        shadowElevation = 8.dp,
-                        tonalElevation = 0.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .padding(start = 22.dp, end = 22.dp, bottom = 24.dp)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { /* prevent dismissing when clicking card */ }
-                            )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        modifier = Modifier.padding(horizontal = 2.dp)
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 18.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically
+                        AnimatedVisibility(
+                            visible = isCapsuleExpanded,
+                            enter = fadeIn(tween(200)) + expandHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow)),
+                            exit = fadeOut(tween(150)) + shrinkHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
                         ) {
-                            val moreItemTint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-
-                            // 1. Playback Speed
-                            MorePopupItem(
-                                icon = null,
-                                customBadgeText = "${playbackSpeed}x",
-                                label = "Speed",
-                                onClick = {
-                                    playbackSpeed = when (playbackSpeed) {
-                                        1.0f -> 1.25f
-                                        1.25f -> 1.5f
-                                        1.5f -> 2.0f
-                                        2.0f -> 0.5f
-                                        else -> 1.0f
-                                    }
-                                    exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
-                                }
-                            )
-
-                            // 2. Loop / Replay
-                            MorePopupItem(
-                                icon = CustomIcons.Repeat,
-                                tint = if (isLooping) primaryAccent else moreItemTint,
-                                label = "Loop",
-                                onClick = { isLooping = !isLooping }
-                            )
-
-                            // 3. Picture in Picture
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                                MorePopupItem(
-                                    icon = CustomIcons.PictureInPicture,
-                                    label = "PiP",
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                // 1. Rotate Screen Orientation
+                                IconButton(
                                     onClick = {
-                                        showMorePopup = false
-                                        enterPip(context, videoWidth, videoHeight)
-                                    }
-                                )
-                            }
+                                        val act = context.findActivity() ?: return@IconButton
+                                        if (isLandscape) {
+                                            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                                        } else {
+                                            act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                        }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CustomIcons.MobileRotate,
+                                        contentDescription = "Rotate Screen",
+                                        tint = if (isLandscape) primaryAccent else capsuleContent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
 
-                            // 4. Frame Capture / Screenshot
-                            MorePopupItem(
-                                icon = CustomIcons.ScreenshotFrame2,
-                                label = "Screenshot",
-                                onClick = {
-                                    if (!isCapturingFrame) {
-                                        isCapturingFrame = true
-                                        coroutineScope.launch {
-                                            val success = captureAndSaveFrame(context, item.uri, currentPositionMs)
-                                            isCapturingFrame = false
-                                            if (success) {
-                                                Toast.makeText(context, "Frame saved to gallery successfully", Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, "Could not capture frame", Toast.LENGTH_SHORT).show()
+                                // 2. Screenshot / Save Frame
+                                IconButton(
+                                    onClick = {
+                                        if (!isCapturingFrame) {
+                                            isCapturingFrame = true
+                                            coroutineScope.launch {
+                                                val success = VideoFrameCaptureUtils.captureAndSave(
+                                                    context = context,
+                                                    videoUri = item.uri,
+                                                    currentPositionMs = currentPositionMs,
+                                                    surfaceView = currentSurfaceView,
+                                                    videoWidth = videoWidth,
+                                                    videoHeight = videoHeight
+                                                )
+                                                isCapturingFrame = false
+                                                if (success) {
+                                                    Toast.makeText(context, "Frame saved to gallery successfully", Toast.LENGTH_SHORT).show()
+                                                } else {
+                                                    Toast.makeText(context, "Could not capture frame", Toast.LENGTH_SHORT).show()
+                                                }
                                             }
                                         }
-                                    }
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CustomIcons.ScreenshotFrame2,
+                                        contentDescription = "Capture Frame",
+                                        tint = capsuleContent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
                                 }
-                            )
 
-                            // 5. Rotate Screen Orientation
-                            val isLandscape = context.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-                            MorePopupItem(
-                                icon = CustomIcons.MobileRotate,
-                                tint = if (isLandscape) primaryAccent else moreItemTint,
-                                label = "Rotate",
-                                onClick = {
-                                    val act = context.findActivity() ?: return@MorePopupItem
-                                    if (isLandscape) {
-                                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-                                    } else {
-                                        act.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                                // 3. Picture in Picture
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                                    IconButton(
+                                        onClick = {
+                                            isCapsuleExpanded = false
+                                            PipUtils.enterPip(context, isPlaying, videoWidth, videoHeight)
+                                        },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = CustomIcons.PictureInPicture,
+                                            contentDescription = "Picture in Picture",
+                                            tint = capsuleContent,
+                                            modifier = Modifier.size(22.dp)
+                                        )
                                     }
                                 }
-                            )
+
+                                // 4. Loop / Replay
+                                IconButton(
+                                    onClick = {
+                                        isLooping = !isLooping
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CustomIcons.Repeat,
+                                        contentDescription = if (isLooping) "Disable Loop" else "Enable Loop",
+                                        tint = if (isLooping) primaryAccent else capsuleContent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                // 5. Playback Speed
+                                IconButton(
+                                    onClick = {
+                                        playbackSpeed = when (playbackSpeed) {
+                                            1.0f -> 1.25f
+                                            1.25f -> 1.5f
+                                            1.5f -> 2.0f
+                                            2.0f -> 0.5f
+                                            else -> 1.0f
+                                        }
+                                        exoPlayer?.playbackParameters = PlaybackParameters(playbackSpeed)
+                                        Toast.makeText(context, "${playbackSpeed}x", Toast.LENGTH_SHORT).show()
+                                    },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = CustomIcons.Speed,
+                                        contentDescription = "Playback Speed (${playbackSpeed}x)",
+                                        tint = if (playbackSpeed != 1.0f) primaryAccent else capsuleContent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        // More / Toggle Button (Circle with 3 dots when collapsed, X when expanded)
+                        IconButton(
+                            onClick = { isCapsuleExpanded = !isCapsuleExpanded },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Crossfade(
+                                targetState = isCapsuleExpanded,
+                                animationSpec = tween(150),
+                                label = "more_close_toggle"
+                            ) { expanded ->
+                                Icon(
+                                    imageVector = if (expanded) Icons.Default.Close else Icons.Default.MoreVert,
+                                    contentDescription = if (expanded) "Close" else "More Options",
+                                    tint = capsuleContent,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun MorePopupItem(
-    icon: androidx.compose.ui.graphics.vector.ImageVector?,
-    customBadgeText: String? = null,
-    label: String,
-    tint: Color = Color.Unspecified,
-    onClick: () -> Unit
-) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val effectiveTint = if (tint == Color.Unspecified) {
-        if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
-    } else tint
-
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-        modifier = Modifier
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp)
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = if (isDark) Color.White.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier.size(46.dp)
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                if (icon != null) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = effectiveTint,
-                        modifier = Modifier.size(24.dp)
-                    )
-                } else if (customBadgeText != null) {
-                    Text(
-                        text = customBadgeText,
-                        color = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                }
-            }
-        }
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = label,
-            color = if (isDark) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurface,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            style = MaterialTheme.typography.labelSmall
-        )
     }
 }
 

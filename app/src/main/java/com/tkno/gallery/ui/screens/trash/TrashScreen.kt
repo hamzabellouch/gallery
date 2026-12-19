@@ -31,8 +31,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tkno.gallery.data.model.MediaItem
 import com.tkno.gallery.data.repository.MediaStoreRepository
+import com.tkno.gallery.data.repository.SettingsManager
 import com.tkno.gallery.ui.components.CustomIcons
 import com.tkno.gallery.ui.components.MediaGridItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
@@ -43,70 +47,79 @@ fun TrashScreen(
     animatedVisibilityScope: AnimatedVisibilityScope? = null
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE) }
-    var showResolutionBadges by remember {
-        mutableStateOf(prefs.getBoolean("show_resolution_badges", false))
-    }
-    var cardRoundedCorners by remember {
-        mutableStateOf(prefs.getBoolean("card_rounded_corners", true))
+    val showResolutionBadges by SettingsManager.showResolutionBadges.collectAsState()
+    val cardRoundedCorners by SettingsManager.cardRoundedCorners.collectAsState()
+
+    val scope = rememberCoroutineScope()
+    val trashedItemsFlow = remember { repository.getTrashedMediaItemsFlow() }
+    val trashedItems by trashedItemsFlow.collectAsState(initial = emptyList())
+
+    var pendingActionIds by remember { mutableStateOf(emptySet<Long>()) }
+    var locallyRemovedIds by remember { mutableStateOf(emptySet<Long>()) }
+
+    LaunchedEffect(trashedItems) {
+        if (locallyRemovedIds.isNotEmpty()) {
+            val currentIds = trashedItems.map { it.id }.toSet()
+            locallyRemovedIds = locallyRemovedIds.intersect(currentIds)
+        }
     }
 
-    val trashedItems by repository.getTrashedMediaItemsFlow().collectAsState(initial = emptyList())
+    val displayedItems = remember(trashedItems, locallyRemovedIds) {
+        if (locallyRemovedIds.isEmpty()) trashedItems else trashedItems.filter { it.id !in locallyRemovedIds }
+    }
+
     val gridState = rememberLazyGridState()
 
     var isSelectionMode by remember { mutableStateOf(false) }
     val selectedItemIds = remember { mutableStateListOf<Long>() }
 
-    val preferenceListener = remember {
-        android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-            if (key == "show_resolution_badges") {
-                showResolutionBadges = p.getBoolean("show_resolution_badges", false)
-            } else if (key == "card_rounded_corners") {
-                cardRoundedCorners = p.getBoolean("card_rounded_corners", true)
-            }
-        }
-    }
-
-    DisposableEffect(prefs) {
-        showResolutionBadges = prefs.getBoolean("show_resolution_badges", false)
-        cardRoundedCorners = prefs.getBoolean("card_rounded_corners", true)
-        prefs.registerOnSharedPreferenceChangeListener(preferenceListener)
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(preferenceListener)
-        }
-    }
-
     val actionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
+            locallyRemovedIds = locallyRemovedIds + pendingActionIds
             isSelectionMode = false
             selectedItemIds.clear()
         }
+        pendingActionIds = emptySet()
     }
 
     fun restoreItems(itemsToRestore: List<MediaItem>) {
         if (itemsToRestore.isEmpty()) return
+        val targetIds = itemsToRestore.map { it.id }.toSet()
+        pendingActionIds = targetIds
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val uris = itemsToRestore.map { it.uri }
-                val intentSender = MediaStore.createTrashRequest(context.contentResolver, uris, false).intentSender
-                actionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
-                e.printStackTrace()
+            scope.launch {
+                try {
+                    val uris = itemsToRestore.map { it.uri }
+                    val intentSender = withContext(Dispatchers.IO) {
+                        MediaStore.createTrashRequest(context.contentResolver, uris, false).intentSender
+                    }
+                    actionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    pendingActionIds = emptySet()
+                }
             }
         }
     }
 
     fun deleteItemsPermanently(itemsToDelete: List<MediaItem>) {
         if (itemsToDelete.isEmpty()) return
+        val targetIds = itemsToDelete.map { it.id }.toSet()
+        pendingActionIds = targetIds
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val uris = itemsToDelete.map { it.uri }
-                val intentSender = MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
-                actionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
-                e.printStackTrace()
+            scope.launch {
+                try {
+                    val uris = itemsToDelete.map { it.uri }
+                    val intentSender = withContext(Dispatchers.IO) {
+                        MediaStore.createDeleteRequest(context.contentResolver, uris).intentSender
+                    }
+                    actionLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    pendingActionIds = emptySet()
+                }
             }
         }
     }
@@ -147,7 +160,7 @@ fun TrashScreen(
                     if (isSelectionMode) {
                         IconButton(
                             onClick = {
-                                val allIds = trashedItems.map { it.id }
+                                val allIds = displayedItems.map { it.id }
                                 if (selectedItemIds.containsAll(allIds)) {
                                     selectedItemIds.clear()
                                 } else {
@@ -162,10 +175,10 @@ fun TrashScreen(
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                    } else if (trashedItems.isNotEmpty()) {
+                    } else if (displayedItems.isNotEmpty()) {
                         TextButton(
                             onClick = {
-                                deleteItemsPermanently(trashedItems)
+                                deleteItemsPermanently(displayedItems)
                             }
                         ) {
                             Text(
@@ -183,8 +196,8 @@ fun TrashScreen(
         },
         bottomBar = {
             if (isSelectionMode && selectedItemIds.isNotEmpty()) {
-                val selectedMedia = remember(selectedItemIds.toList(), trashedItems) {
-                    trashedItems.filter { it.id in selectedItemIds }
+                val selectedMedia = remember(selectedItemIds.toList(), displayedItems) {
+                    displayedItems.filter { it.id in selectedItemIds }
                 }
                 Surface(
                     tonalElevation = 4.dp,
@@ -201,6 +214,8 @@ fun TrashScreen(
                     ) {
                         Button(
                             onClick = { restoreItems(selectedMedia) },
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.primary
                             )
@@ -216,6 +231,8 @@ fun TrashScreen(
 
                         Button(
                             onClick = { deleteItemsPermanently(selectedMedia) },
+                            shape = RoundedCornerShape(20.dp),
+                            elevation = ButtonDefaults.buttonElevation(defaultElevation = 0.dp, pressedElevation = 0.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.error
                             )
@@ -233,7 +250,7 @@ fun TrashScreen(
             }
         }
     ) { paddingValues ->
-        if (trashedItems.isEmpty()) {
+        if (displayedItems.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -308,7 +325,7 @@ fun TrashScreen(
                     contentPadding = PaddingValues(4.dp)
                 ) {
                     items(
-                        trashedItems,
+                        displayedItems,
                         key = { it.id },
                         contentType = { if (it.isVideo) "video" else "image" }
                     ) { item ->

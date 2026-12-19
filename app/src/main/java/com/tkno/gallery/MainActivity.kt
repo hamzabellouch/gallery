@@ -35,17 +35,6 @@ class MainActivity : ComponentActivity() {
     private lateinit var favoritesManager: FavoritesManager
     private val incomingIntentFlow = MutableStateFlow<Intent?>(null)
 
-    override fun attachBaseContext(newBase: Context) {
-        val prefs = newBase.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE)
-        val langTag = prefs.getString("app_language", "system") ?: "system"
-        if (langTag != "system") {
-            val localizedContext = LanguageManager.wrapContext(newBase, langTag)
-            super.attachBaseContext(localizedContext)
-            return
-        }
-        super.attachBaseContext(newBase)
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -76,30 +65,11 @@ class MainActivity : ComponentActivity() {
             val localeContext = remember(appLanguagePref, composeContext) {
                 LanguageManager.wrapContext(composeContext, appLanguagePref)
             }
-            val currentLocale = remember(appLanguagePref) {
-                if (appLanguagePref == "system") {
-                    ConfigurationCompat.getLocales(android.content.res.Resources.getSystem().configuration).get(0)
-                        ?: Locale.getDefault()
-                } else {
-                    val custom = LanguageManager.loadCustomLanguage(composeContext, appLanguagePref)
-                    if (custom != null) {
-                        val cleanTag = when {
-                            custom.code.startsWith("b+") -> custom.code.removePrefix("b+").replace('+', '-')
-                            else -> custom.code
-                        }
-                        Locale.forLanguageTag(cleanTag)
-                    } else {
-                        Locale.forLanguageTag(appLanguagePref)
-                    }
-                }
+            val effectiveTag = remember(appLanguagePref, composeContext) {
+                LanguageManager.resolveEffectiveLanguageTag(composeContext, appLanguagePref)
             }
-            val isRtl = remember(currentLocale, appLanguagePref) {
-                val custom = LanguageManager.loadCustomLanguage(composeContext, appLanguagePref)
-                if (custom != null) {
-                    custom.direction.equals("rtl", ignoreCase = true)
-                } else {
-                    TextUtilsCompat.getLayoutDirectionFromLocale(currentLocale) == android.view.View.LAYOUT_DIRECTION_RTL
-                }
+            val isRtl = remember(effectiveTag, composeContext) {
+                LanguageManager.isRtl(composeContext, effectiveTag)
             }
             val layoutDirection = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
 
@@ -118,7 +88,8 @@ class MainActivity : ComponentActivity() {
                     }
 
                     PermissionHandler(bypassPermission = isMediaIntent) {
-                        val mediaItems by repository.getMediaItemsFlow().collectAsState(initial = emptyList())
+                        val mediaItemsFlow = remember { repository.getMediaItemsFlow() }
+                        val mediaItems by mediaItemsFlow.collectAsState(initial = emptyList())
                         val albums = remember(mediaItems) {
                             if (mediaItems.isNotEmpty()) {
                                 repository.getAlbumsFromMediaList(mediaItems)

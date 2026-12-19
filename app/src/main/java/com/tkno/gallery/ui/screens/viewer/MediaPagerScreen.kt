@@ -1,11 +1,17 @@
 package com.tkno.gallery.ui.screens.viewer
 
 import android.app.Activity
+import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.provider.MediaStore
+import android.util.Rational
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,17 +28,23 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Wallpaper
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import android.content.pm.ActivityInfo
@@ -40,6 +52,7 @@ import android.content.res.Configuration
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -50,8 +63,19 @@ import androidx.core.util.Consumer
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.ui.layout.ContentScale
+import androidx.print.PrintHelper
+import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
+import com.tkno.gallery.R
+import com.tkno.gallery.util.PrintUtils
 import com.tkno.gallery.data.model.MediaItem
+import com.tkno.gallery.data.repository.SettingsManager
+import com.tkno.gallery.ui.components.AmbientGlowBackground
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.GalleryDropdownMenu
+import com.tkno.gallery.ui.components.WaterRippleOverlay
 import com.tkno.gallery.ui.screens.player.VideoPlayerScreen
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -61,7 +85,12 @@ import com.tkno.gallery.util.ExifData
 import com.tkno.gallery.util.ExifUtils
 import com.tkno.gallery.util.FormatUtils
 import com.tkno.gallery.util.MediaMetadataUtils
+import com.tkno.gallery.util.GoogleLensUtils
+import com.tkno.gallery.util.PipUtils
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -84,6 +113,7 @@ fun MediaPagerScreen(
     mediaItems: List<MediaItem>,
     initialIndex: Int,
     onBackClick: () -> Unit,
+    isExternalViewerMode: Boolean = false,
     onCurrentItemChanged: ((MediaItem) -> Unit)? = null,
     onToggleFavorite: ((MediaItem) -> Unit)? = null,
     onDeleteMediaItem: ((MediaItem) -> Unit)? = null,
@@ -136,19 +166,7 @@ fun MediaPagerScreen(
     val activity = remember(context) { context.findActivity() as? ComponentActivity }
 
     val prefs = remember(context) { context.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE) }
-    var useClassicViewerBar by remember { mutableStateOf(prefs.getBoolean("classic_viewer_bar", false)) }
-
-    DisposableEffect(prefs) {
-        val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { p, key ->
-            if (key == "classic_viewer_bar") {
-                useClassicViewerBar = p.getBoolean("classic_viewer_bar", false)
-            }
-        }
-        prefs.registerOnSharedPreferenceChangeListener(listener)
-        onDispose {
-            prefs.unregisterOnSharedPreferenceChangeListener(listener)
-        }
-    }
+    val useClassicViewerBar by SettingsManager.classicViewerBar.collectAsState()
 
     var pendingDeleteItem by remember { mutableStateOf<MediaItem?>(null) }
 
@@ -220,14 +238,35 @@ fun MediaPagerScreen(
     }
 
     var showExifSheet by remember { mutableStateOf(false) }
+    var showWallpaperSheet by remember { mutableStateOf(false) }
+    var showMoreMenu by remember { mutableStateOf(false) }
     var exifData by remember { mutableStateOf<ExifData?>(null) }
     var isZoomedIn by remember { mutableStateOf(false) }
     var resetZoomTrigger by remember { mutableIntStateOf(0) }
     var captureFrameTrigger by remember { mutableIntStateOf(0) }
+    var isVideoLooping by remember { mutableStateOf(true) }
+    var isRippleAnimating by remember { mutableStateOf(false) }
 
     val currentItem = mediaItems.getOrNull(pagerState.currentPage)
         ?: mediaItems.getOrNull(startIndex)
         ?: mediaItems.lastOrNull()
+
+    LaunchedEffect(isInPipMode) {
+        showMoreMenu = false
+        showExifSheet = false
+        showWallpaperSheet = false
+        if (!isInPipMode) {
+            // When returning from PiP, hide bars for clean video playback
+            showBars = false
+        }
+    }
+
+    LaunchedEffect(showBars, currentItem?.isVideo, showMoreMenu, showExifSheet, showWallpaperSheet) {
+        if (showBars && currentItem?.isVideo == true && !showMoreMenu && !showExifSheet && !showWallpaperSheet) {
+            delay(3500L)
+            showBars = false
+        }
+    }
 
     if (currentItem == null) {
         Box(
@@ -245,27 +284,37 @@ fun MediaPagerScreen(
         val itemToDelete = currentItem
         pendingDeleteItem = itemToDelete
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val intentSender = MediaStore.createTrashRequest(
-                    context.contentResolver,
-                    listOf(itemToDelete.uri),
-                    true
-                ).intentSender
-                deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
-            } catch (e: Exception) {
-                e.printStackTrace()
-                pendingDeleteItem = null
+            coroutineScope.launch {
+                try {
+                    val intentSender = withContext(Dispatchers.IO) {
+                        MediaStore.createTrashRequest(
+                            context.contentResolver,
+                            listOf(itemToDelete.uri),
+                            true
+                        ).intentSender
+                    }
+                    deleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    pendingDeleteItem = null
+                }
             }
         } else {
-            try {
-                val rows = context.contentResolver.delete(itemToDelete.uri, null, null)
-                if (rows > 0) {
-                    onDeleteMediaItem?.invoke(itemToDelete)
+            coroutineScope.launch(Dispatchers.IO) {
+                try {
+                    val rows = context.contentResolver.delete(itemToDelete.uri, null, null)
+                    withContext(Dispatchers.Main) {
+                        if (rows > 0) {
+                            onDeleteMediaItem?.invoke(itemToDelete)
+                        }
+                    }
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                } finally {
+                    withContext(Dispatchers.Main) {
+                        pendingDeleteItem = null
+                    }
                 }
-            } catch (e: Exception) {
-                e.printStackTrace()
-            } finally {
-                pendingDeleteItem = null
             }
         }
     }
@@ -300,10 +349,13 @@ fun MediaPagerScreen(
             val item = mediaItems[page]
             val isCurrentPage = (pagerState.currentPage == page)
 
-            var pageModifier = Modifier.fillMaxSize()
-            if (isCurrentPage && sharedTransitionScope != null && animatedVisibilityScope != null && item.id > 0L) {
+            var contentModifier = Modifier
+                .fillMaxSize()
+                .clipToBounds()
+            val isInitialPage = (page == startIndex)
+            if (isInitialPage && sharedTransitionScope != null && animatedVisibilityScope != null && item.id > 0L) {
                 with(sharedTransitionScope) {
-                    pageModifier = pageModifier.sharedElement(
+                    contentModifier = contentModifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "media_${item.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         boundsTransform = { _, _ ->
@@ -316,50 +368,69 @@ fun MediaPagerScreen(
                 }
             }
 
-            Box(modifier = pageModifier) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+            ) {
+                // Ambient Glow Background reflecting the photo/video colors
+                AmbientGlowBackground(
+                    mediaUri = item.uri,
+                    modifier = Modifier.fillMaxSize()
+                )
+
                 if (item.isVideo) {
-                    if (isCurrentPage) {
-                        VideoPlayerScreen(
-                            videoUri = item.uri,
-                            videoTitle = item.name,
-                            onBackClick = onBackClick,
-                            showControls = showBars,
-                            onTap = { showBars = !showBars },
-                            onSwipeUp = { showExifSheet = true },
-                            onNextClick = if (page < mediaItems.size - 1) {
-                                {
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(page + 1)
-                                    }
-                                }
-                            } else null,
-                            onPreviousClick = if (page > 0) {
-                                {
-                                    coroutineScope.launch {
-                                        pagerState.animateScrollToPage(page - 1)
-                                    }
-                                }
-                            } else null,
-                            captureFrameTrigger = captureFrameTrigger
+                    Box(modifier = contentModifier) {
+                        // Continuous video thumbnail placeholder during swiping and before first frame is rendered
+                        AsyncImage(
+                            model = ImageRequest.Builder(context)
+                                .data(item.uri)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .build(),
+                            contentDescription = item.name,
+                            contentScale = ContentScale.Fit,
+                            modifier = Modifier.fillMaxSize()
                         )
-                    } else {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .background(if (isDark) Color.Black else MaterialTheme.colorScheme.background)
-                        )
+
+                        if (isCurrentPage) {
+                            VideoPlayerScreen(
+                                videoUri = item.uri,
+                                videoTitle = item.name,
+                                onBackClick = onBackClick,
+                                showControls = showBars,
+                                onTap = { showBars = !showBars },
+                                onSwipeUp = { showExifSheet = true },
+                                onNextClick = if (page < mediaItems.size - 1) {
+                                    {
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(page + 1)
+                                        }
+                                    }
+                                } else null,
+                                onPreviousClick = if (page > 0) {
+                                    {
+                                        coroutineScope.launch {
+                                            pagerState.animateScrollToPage(page - 1)
+                                        }
+                                    }
+                                } else null,
+                                captureFrameTrigger = captureFrameTrigger,
+                                isLooping = isVideoLooping
+                            )
+                        }
                     }
                 } else {
                     TilingImageView(
                         imageUri = item.uri,
                         mimeType = item.mimeType,
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = contentModifier,
                         resetZoomTrigger = resetZoomTrigger,
                         onTap = { showBars = !showBars },
                         onSwipeUp = { showExifSheet = true },
-                        onScaleChanged = { scale ->
+                        onZoomStateChanged = { zoomed ->
                             if (isCurrentPage) {
-                                isZoomedIn = (scale > 1.05f)
+                                isZoomedIn = zoomed
                             }
                         }
                     )
@@ -384,7 +455,7 @@ fun MediaPagerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Back Button in a Circle
+                    // Back / Close Button in a Circle
                     Surface(
                         shape = CircleShape,
                         color = capsuleBg,
@@ -397,8 +468,8 @@ fun MediaPagerScreen(
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Icon(
-                                imageVector = CustomIcons.ChevronLeft,
-                                contentDescription = "Back",
+                                imageVector = if (isExternalViewerMode) Icons.Default.Close else CustomIcons.ChevronLeft,
+                                contentDescription = stringResource(if (isExternalViewerMode) R.string.close else R.string.back),
                                 tint = capsuleContent,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -434,7 +505,7 @@ fun MediaPagerScreen(
                                     modifier = Modifier.size(40.dp)
                                 ) {
                                     Icon(
-                                        imageVector = CustomIcons.FitScreen,
+                                        imageVector = CustomIcons.ExpandContent,
                                         contentDescription = "Fit to Screen",
                                         tint = capsuleContent,
                                         modifier = Modifier.size(22.dp)
@@ -483,19 +554,90 @@ fun MediaPagerScreen(
                                 )
                             }
 
-                            // Three Dots Button (to be customized later)
-                            IconButton(
-                                onClick = {
-                                    // Three dots action will be customized later
-                                },
-                                modifier = Modifier.size(40.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.MoreVert,
-                                    contentDescription = "More Options",
-                                    tint = capsuleContent,
-                                    modifier = Modifier.size(22.dp)
-                                )
+                            // Three Dots Button (Viewer Menu: Details, Copy to clipboard, Set as wallpaper, Print)
+                            Box {
+                                IconButton(
+                                    onClick = { showMoreMenu = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.MoreVert,
+                                        contentDescription = "More Options",
+                                        tint = capsuleContent,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+
+                                GalleryDropdownMenu(
+                                    expanded = showMoreMenu,
+                                    onDismissRequest = { showMoreMenu = false }
+                                ) {
+                                    // 1. Details
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.details)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Info,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showExifSheet = true
+                                        }
+                                    )
+
+                                    // 2. Copy to clipboard
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.copy_to_clipboard)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ContentCopy,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            copyMediaToClipboard(context, currentItem)
+                                        }
+                                    )
+
+                                    // 3. Set as wallpaper
+                                    DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.set_as_wallpaper)) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Wallpaper,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            showMoreMenu = false
+                                            showWallpaperSheet = true
+                                        }
+                                    )
+
+                                    // 4. Print (Images or video frame)
+                                    if (!currentItem.isVideo) {
+                                        DropdownMenuItem(
+                                            text = { Text(stringResource(R.string.print)) },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Print,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                showMoreMenu = false
+                                                printMedia(context, currentItem)
+                                            }
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -503,7 +645,7 @@ fun MediaPagerScreen(
             }
         }
 
-        // Bottom Action Bar (Classic or Capsule based on preference)
+        // Bottom Action Bar (Capsule matching top bar size or classic)
         AnimatedVisibility(
             visible = showBars && !isInPipMode,
             enter = fadeIn() + slideInVertically(initialOffsetY = { it }),
@@ -514,8 +656,7 @@ fun MediaPagerScreen(
                 Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(bottom = 20.dp, start = 16.dp, end = 16.dp)
-                    .fillMaxWidth()
+                    .padding(bottom = 20.dp)
             }
         ) {
             val barBgColor = if (useClassicViewerBar) {
@@ -526,153 +667,183 @@ fun MediaPagerScreen(
             val barContentColor = capsuleContent
             val barElevation = capsuleElevation
 
-            Surface(
-                color = barBgColor,
-                shape = if (useClassicViewerBar) RoundedCornerShape(0.dp) else CircleShape,
-                contentColor = barContentColor,
-                shadowElevation = barElevation,
-                modifier = if (useClassicViewerBar) Modifier.fillMaxWidth() else Modifier.height(64.dp)
-            ) {
-                Row(
-                    modifier = if (useClassicViewerBar) {
-                        Modifier
-                            .fillMaxWidth()
-                            .navigationBarsPadding()
-                            .height(72.dp)
-                    } else {
-                        Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 8.dp)
-                    },
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    // Share
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = currentItem.mimeType
-                                    putExtra(Intent.EXTRA_STREAM, currentItem.uri)
-                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
-                            }
-                            .padding(horizontal = if (useClassicViewerBar) 16.dp else 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = CustomIcons.Share,
-                            contentDescription = "Share",
-                            tint = barContentColor,
-                            modifier = Modifier.size(if (useClassicViewerBar) 24.dp else 22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(if (useClassicViewerBar) 4.dp else 2.dp))
-                        Text(
-                            text = "Share",
-                            color = barContentColor,
-                            fontSize = if (useClassicViewerBar) 12.sp else 11.sp
-                        )
-                    }
-
-                    // Auto (Images only)
-                    if (!currentItem.isVideo) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { }
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = CustomIcons.WandStars,
-                                contentDescription = "Auto",
-                                tint = barContentColor,
-                                modifier = Modifier.size(if (useClassicViewerBar) 24.dp else 22.dp)
-                            )
-                            Spacer(modifier = Modifier.height(if (useClassicViewerBar) 4.dp else 2.dp))
-                            Text(
-                                text = "Auto",
-                                color = barContentColor,
-                                fontSize = if (useClassicViewerBar) 12.sp else 11.sp
-                            )
+            val primaryActions: @Composable RowScope.() -> Unit = {
+                // Share
+                IconButton(
+                    onClick = {
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = currentItem.mimeType
+                            putExtra(Intent.EXTRA_STREAM, currentItem.uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                    }
+                        context.startActivity(Intent.createChooser(shareIntent, "Share Media"))
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.Share,
+                        contentDescription = "Share",
+                        tint = barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
 
-                    // Favorite
-                    val isFav = currentItem.isFavorite
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onToggleFavorite?.invoke(currentItem) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                // Live Text / Google Lens (Images only)
+                if (!currentItem.isVideo) {
+                    IconButton(
+                        onClick = {
+                            if (!isRippleAnimating) {
+                                isRippleAnimating = true
+                                coroutineScope.launch {
+                                    delay(320L)
+                                    GoogleLensUtils.launchLens(context, currentItem.uri)
+                                    delay(400L)
+                                    isRippleAnimating = false
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = if (isFav) Icons.Filled.Favorite else CustomIcons.Favorite,
-                            contentDescription = if (isFav) "Unfavorite" else "Favorite",
-                            tint = if (isFav) Color.Red else barContentColor,
-                            modifier = Modifier.size(if (useClassicViewerBar) 24.dp else 22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(if (useClassicViewerBar) 4.dp else 2.dp))
-                        Text(
-                            text = if (isFav) "Unfavorite" else "Favorite",
-                            color = barContentColor,
-                            fontSize = if (useClassicViewerBar) 12.sp else 11.sp
+                            imageVector = CustomIcons.CenterFocusStrong,
+                            contentDescription = stringResource(R.string.live_text),
+                            tint = if (isRippleAnimating) MaterialTheme.colorScheme.primary else barContentColor,
+                            modifier = Modifier.size(22.dp)
                         )
                     }
+                }
 
-                    // Edit
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { onEditClick?.invoke(currentItem) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                // Favorite
+                val isFav = currentItem.isFavorite
+                IconButton(
+                    onClick = { onToggleFavorite?.invoke(currentItem) },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFav) Icons.Filled.Favorite else CustomIcons.Favorite,
+                        contentDescription = if (isFav) "Unfavorite" else "Favorite",
+                        tint = if (isFav) Color.Red else barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Edit
+                IconButton(
+                    onClick = { onEditClick?.invoke(currentItem) },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.Edit,
+                        contentDescription = "Edit",
+                        tint = barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Trash
+                IconButton(
+                    onClick = { deleteCurrentItem() },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.Delete,
+                        contentDescription = "Trash",
+                        tint = barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            }
+
+            val videoActions: @Composable RowScope.() -> Unit = {
+                // Loop Video Toggle Button
+                IconButton(
+                    onClick = { isVideoLooping = !isVideoLooping },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.Repeat,
+                        contentDescription = "Loop Video",
+                        tint = if (isVideoLooping) MaterialTheme.colorScheme.primary else barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+
+                // Picture in Picture (Pop-up) Button
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    IconButton(
+                        onClick = {
+                            showMoreMenu = false
+                            showBars = false
+                            PipUtils.enterPip(context, true, currentItem.width, currentItem.height)
+                        },
+                        modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
-                            imageVector = CustomIcons.Edit,
-                            contentDescription = "Edit",
+                            imageVector = CustomIcons.PictureInPicture,
+                            contentDescription = "Picture in Picture",
                             tint = barContentColor,
-                            modifier = Modifier.size(if (useClassicViewerBar) 24.dp else 22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(if (useClassicViewerBar) 4.dp else 2.dp))
-                        Text(
-                            text = "Edit",
-                            color = barContentColor,
-                            fontSize = if (useClassicViewerBar) 12.sp else 11.sp
-                        )
-                    }
-
-                    // Trash
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable { deleteCurrentItem() }
-                            .padding(horizontal = if (useClassicViewerBar) 16.dp else 10.dp, vertical = 6.dp)
-                    ) {
-                        Icon(
-                            imageVector = CustomIcons.Delete,
-                            contentDescription = "Trash",
-                            tint = barContentColor,
-                            modifier = Modifier.size(if (useClassicViewerBar) 24.dp else 22.dp)
-                        )
-                        Spacer(modifier = Modifier.height(if (useClassicViewerBar) 4.dp else 2.dp))
-                        Text(
-                            text = "Trash",
-                            color = barContentColor,
-                            fontSize = if (useClassicViewerBar) 12.sp else 11.sp
+                            modifier = Modifier.size(22.dp)
                         )
                     }
                 }
             }
+
+            if (useClassicViewerBar) {
+                Surface(
+                    color = barBgColor,
+                    shape = RoundedCornerShape(0.dp),
+                    contentColor = barContentColor,
+                    shadowElevation = barElevation,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .height(52.dp),
+                        horizontalArrangement = Arrangement.SpaceEvenly,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        primaryActions()
+                        if (currentItem.isVideo) {
+                            videoActions()
+                        }
+                    }
+                }
+            } else if (currentItem.isVideo) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ViewerActionCapsule(
+                        backgroundColor = barBgColor,
+                        contentColor = barContentColor,
+                        shadowElevation = barElevation,
+                        content = videoActions
+                    )
+                    ViewerActionCapsule(
+                        backgroundColor = barBgColor,
+                        contentColor = barContentColor,
+                        shadowElevation = barElevation,
+                        content = primaryActions
+                    )
+                }
+            } else {
+                ViewerActionCapsule(
+                    backgroundColor = barBgColor,
+                    contentColor = barContentColor,
+                    shadowElevation = barElevation,
+                    content = primaryActions
+                )
+            }
+        }
+
+        // Water Ripple Animation (Themed with app blue color)
+        if (isRippleAnimating && !currentItem.isVideo) {
+            WaterRippleOverlay(
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // Details BottomSheet
@@ -756,6 +927,82 @@ fun MediaPagerScreen(
                 }
             }
         }
+
+        // Wallpaper BottomSheet
+        if (showWallpaperSheet) {
+            WallpaperBottomSheet(
+                mediaItem = currentItem,
+                onDismissRequest = { showWallpaperSheet = false }
+            )
+        }
+    }
+}
+
+private fun copyMediaToClipboard(context: Context, item: MediaItem) {
+    try {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val clip = ClipData.newUri(context.contentResolver, item.name.ifEmpty { "Image" }, item.uri)
+        clipboard.setPrimaryClip(clip)
+        Toast.makeText(context, context.getString(R.string.copied_to_clipboard), Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        e.printStackTrace()
+        Toast.makeText(context, context.getString(R.string.copy_failed), Toast.LENGTH_SHORT).show()
+    }
+}
+
+private fun printMedia(context: Context, item: MediaItem) {
+    if (!item.isVideo) {
+        PrintUtils.printImages(context, listOf(item))
+    } else {
+        if (!PrintHelper.systemSupportsPrint()) {
+            Toast.makeText(context, context.getString(R.string.print_not_supported), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val retriever = MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, item.uri)
+            val frame = retriever.getFrameAtTime()
+            if (frame != null) {
+                val printHelper = PrintHelper(context).apply {
+                    scaleMode = PrintHelper.SCALE_MODE_FIT
+                }
+                printHelper.printBitmap("Gallery - ${item.name.ifEmpty { "Photo" }}", frame)
+            } else {
+                Toast.makeText(context, context.getString(R.string.print_failed), Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Exception) {
+            e.printStackTrace()
+            Toast.makeText(context, context.getString(R.string.print_failed), Toast.LENGTH_SHORT).show()
+        } finally {
+            try { retriever.release() } catch (_: Exception) {}
+        }
+    }
+}
+
+@Composable
+private fun ViewerActionCapsule(
+    backgroundColor: Color,
+    contentColor: Color,
+    shadowElevation: androidx.compose.ui.unit.Dp,
+    content: @Composable RowScope.() -> Unit
+) {
+    Surface(
+        color = backgroundColor,
+        shape = CircleShape,
+        contentColor = contentColor,
+        shadowElevation = shadowElevation,
+        modifier = Modifier
+            .height(44.dp)
+            .animateContentSize(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow))
+    ) {
+        Row(
+            modifier = Modifier
+                .height(44.dp)
+                .padding(horizontal = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = content
+        )
     }
 }
 

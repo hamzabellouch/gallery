@@ -41,13 +41,22 @@ object VideoEditorUtils {
         context: Context,
         videoUri: Uri,
         durationMs: Long,
-        frameCount: Int = 8
+        frameCount: Int = 8,
+        fallbackPath: String? = null
     ): List<Bitmap> = withContext(Dispatchers.IO) {
         val safeFrameCount = frameCount.coerceIn(1, 32)
         val bitmaps = mutableListOf<Bitmap>()
         val retriever = MediaMetadataRetriever()
         try {
-            retriever.setDataSource(context, videoUri)
+            try {
+                retriever.setDataSource(context, videoUri)
+            } catch (e: Exception) {
+                if (!fallbackPath.isNullOrBlank() && java.io.File(fallbackPath).exists()) {
+                    retriever.setDataSource(fallbackPath)
+                } else {
+                    throw e
+                }
+            }
             val actualDurationMs = if (durationMs > 0) {
                 durationMs
             } else {
@@ -350,9 +359,14 @@ object VideoEditorUtils {
         val baseName = originalName.substringBeforeLast(".")
         val newFileName = "${baseName}_edited_${System.currentTimeMillis()}.mp4"
 
+        val nowMs = System.currentTimeMillis()
+        val nowSec = nowMs / 1000L
         val contentValues = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, newFileName)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+            put(MediaStore.Video.Media.DATE_ADDED, nowSec)
+            put(MediaStore.Video.Media.DATE_MODIFIED, nowSec)
+            put(MediaStore.Video.Media.DATE_TAKEN, nowMs)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Gallery")
                 put(MediaStore.Video.Media.IS_PENDING, 1)
@@ -373,6 +387,26 @@ object VideoEditorUtils {
                 contentValues.put(MediaStore.Video.Media.IS_PENDING, 0)
                 context.contentResolver.update(resultUri, contentValues, null, null)
             }
+
+            try {
+                var filePath: String? = null
+                context.contentResolver.query(resultUri, arrayOf(MediaStore.Video.Media.DATA), null, null, null)?.use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        val dataIdx = cursor.getColumnIndex(MediaStore.Video.Media.DATA)
+                        if (dataIdx != -1) {
+                            filePath = cursor.getString(dataIdx)
+                        }
+                    }
+                }
+                if (!filePath.isNullOrBlank()) {
+                    android.media.MediaScannerConnection.scanFile(
+                        context.applicationContext,
+                        arrayOf(filePath),
+                        arrayOf("video/mp4"),
+                        null
+                    )
+                }
+            } catch (_: Exception) {}
         }
 
         sourceFile.delete()

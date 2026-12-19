@@ -60,6 +60,15 @@
     <string name="bluesky">Bluesky</string>
     <string name="bluesky_desc">follow the developer on Bluesky for more updates</string>
     <string name="telegram_channel_desc">follow the developer on Telegram for more updates</string>
+    <string name="github">GitHub</string>
+    <string name="github_desc">follow the developer on GitHub for more updates</string>
+    <string name="threads">Threads</string>
+    <string name="threads_desc">follow the developer on Threads for more updates</string>
+    <string name="github_io">Github.io</string>
+    <string name="github_io_desc">visit the developer\'s portfolio and website</string>
+    <string name="google">Google</string>
+    <string name="google_desc">follow the developer on Google for more updates</string>
+    <string name="sponsor_unavailable">Sponsor is currently unavailable</string>
     <string name="msg_from_developer">Message from developer</string>
     <string name="sponsor_msg2">Thank you very much!</string>
     <string name="proceed">Continue</string>
@@ -118,6 +127,20 @@
     <string name="animate_taskbar_indicator">Animate indicator</string>
     <string name="animate_taskbar_indicator_desc">Animate the sliding capsule indicator when switching tabs</string>
     <string name="media_viewer">Media viewer</string>
+    <string name="ambient_glow">Ambient glow effect</string>
+    <string name="ambient_glow_desc">Display a dynamic colorful glow behind photos and videos instead of solid black</string>
+    <string name="video_seek_duration">Fast-forward &amp; rewind duration</string>
+    <string name="seek_5_seconds">5 seconds</string>
+    <string name="seek_10_seconds">10 seconds</string>
+    <string name="seek_30_seconds">30 seconds</string>
+    <string name="video_scrubber_shape">Video progress indicator shape</string>
+    <string name="video_scrubber_shape_desc">Customize the shape of the thumb indicator on the video progress bar</string>
+    <string name="scrubber_shape_circle">Circle</string>
+    <string name="scrubber_shape_star">Star</string>
+    <string name="scrubber_shape_triangle">Triangle</string>
+    <string name="scrubber_shape_square">Square</string>
+    <string name="wide_video_progress_bar">Wide video progress bar</string>
+    <string name="wide_video_progress_bar_desc">Display a thicker capsule progress bar in the video player, or use a slim bar when disabled</string>
     <string name="show_resolution_badges">Show resolution badges</string>
     <string name="show_resolution_badges_desc">Display resolution icons (such as 4K and Full HD) on media cards</string>
     <string name="card_rounded_corners">Rounded corners</string>
@@ -161,4 +184,63 @@
     <string name="onboarding_level_up_desc">A pure gallery experience with zero ads, zero telemetry, and complete on-device privacy for all your memories.</string>
     <string name="not_now">Not now</string>
     <string name="lets_go">Let\'s go</string>
+    <!-- Viewer 3-dots Menu & Actions -->
+    <string name="details">Details</string>
+    <string name="copy_to_clipboard">Copy to clipboard</string>
+    <string name="copied_to_clipboard">Copied to clipboard</string>
+    <string name="copy_failed">Failed to copy to clipboard</string>
+    <string name="set_as_wallpaper">Set as wallpaper</string>
+    <string name="wallpaper_home_screen">Home screen</string>
+    <string name="wallpaper_lock_screen">Lock screen</string>
+    <string name="wallpaper_both">Lock and home screen</string>
+    <string name="wallpaper_blur_background">Blur background</string>
+    <string name="wallpaper_blur_desc">Apply soft blur effect to wallpaper</string>
+    <string name="setting_wallpaper">Setting wallpaper…</string>
+    <string name="wallpaper_set_success">Wallpaper set successfully</string>
+    <string name="wallpaper_set_error">Failed to set wallpaper</string>
+    <string name="print">Print</string>
+    <string name="print_not_supported">Printing is not supported on this device</string>
+    <string name="print_failed">Failed to print</string>
+
+    <!-- Multi-selection actions -->
+    <string name="select_all">Select all</string>
+    <string name="deselect_all">Deselect all</string>
+    <string name="favorite">Favorite</string>
+    <string name="unfavorite">Remove from favorites</string>
+    <string name="added_to_favorites">Added to favorites</string>
+    <string name="removed_from_favorites">Removed from favorites</string>
+
+    <!-- Live Text OCR -->
+    <string name="live_text">Live text</string>
+    <string name="scanning_text">Scanning text…</string>
+    <string name="no_text_found">No text found</string>
+    <string name="words_detected">%1$d words detected</string>
+    <string name="copy">Copy</string>
+
+    <!-- Menu actions -->
+    <string name="select_items">Select items</string>
+    <string name="trash">Trash</string>
+    <string name="export_favorites">Export favorites</string>
+    <string name="import_favorites">Import favorites</string>
+    <string name="no_favorites_to_export">No favorites to export</string>
+    <!-- What's New Dialog -->
+    <string name="whats_new_release_date">December 8, 2026</string>
+    <string name="whats_new_recent_updates">Recent updates &amp; improvements</string>
+    <string name="whats_new_item_performance">As always, we\'ve included improvements to performance for a better app experience. Thanks for choosing Gallery!</string>
+    <string name="release_notes">Release Notes</string>
+
+    <!-- Auto Update -->
+    <string name="official_release">Official release</string>
+    <string name="beta">Beta</string>
+    <string name="run_in_background">Run in background</string>
+    <string name="check_update_failed">Failed to check for latest update</string>
+    <string name="file_unavailable">This file is no longer available</string>
+    <string name="update_downloaded_title">Update Downloaded</string>
+    <string name="update_downloaded_desc">Update downloaded (%1$s) and ready for installation. Tap to install.</string>
+    <string name="install_update">Install Update</string>
+    <string name="update_channel_desc">Install beta builds to preview new features and changes.\n\nThere will be some instability in these versions, so please don\'t hesitate to give us feedback if you experience any problems to help us improve the app for the future.</string>
+    <string name="update_notification_channel_name">App Updates</string>
+    <string name="update_notification_channel_desc">Notifications about new versions of Gallery</string>
+    <string name="update_available_title">New update available: %s</string>
+    <string name="update_available_desc">A new version of Gallery is available. Tap to download and install.</string>
 </resources>
