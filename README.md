@@ -50,8 +50,12 @@ Experience a rich set of features crafted for speed, convenience, and control :
 | **EXIF & Media Metadata** | `AndroidX ExifInterface` | **Full Inspection** | Camera model, ISO, shutter speed, aperture, focal length, resolution, file path, and date stamps. |
 | **Fast Date Scrollbar** | Custom Compose Component | **Interactive** | Floating haptic-enabled fast scrollbar with real-time date indicators for thousands of items. |
 | **Dynamic Theming (Material You)** | `Material Design 3` | **Adaptive** | Dynamic wallpaper colors, dark/light theme switching, and custom monochrome icon modes. |
-| **Multi-Language Localization** | Android Resources & In-App Engine | **30+ Languages** | Full in-app language switcher supporting Arabic, English, French, Spanish, Japanese, and more. |
-| **In-App GitHub Updates** | `OkHttp` & `Kotlinx Serialization` | **Automatic & Manual** | Checks GitHub Releases, downloads APKs with progress tracking, and launches installer directly. |
+| **Multi-Language Localization** | Android Resources & In-App Engine | **Built-in + Remote Packs** | In-app language switcher with English, Arabic, and French built in, plus downloadable language packs from GitHub. |
+| **In-App GitHub Updates** | `OkHttp 5` & `Kotlinx Serialization` | **Automatic & Manual** | Official and beta update channels, background APK downloads with notifications, formatted release notes, and FileProvider installation. |
+| **Photo & Video Editors** | `Compose Canvas` & `Media3 Transformer` | **Full Editing** | Interactive crop, straighten (-45° to 45°), animated rotate/flip, filters, color adjustments, drawing, text, and video trimming. |
+| **Ambient Glow & Shorts Mode** | `Compose` & `Media3 ExoPlayer` | **Immersive Playback** | Dynamic colorful glow behind photos and videos, TikTok-style vertical scrolling, customizable seek/scrubber controls, and PiP mode. |
+| **Viewer Utilities & Tools** | `Google Lens`, `AndroidX Print`, `WallpaperManager` | **Built-in Actions** | Live Text OCR via Google Lens, frame capture, clipboard copy, wallpaper setting with blur preview, and PDF/photo printing. |
+| **Albums, Favorites & Trash** | `MediaStore` & Local Storage | **Full Management** | In-album browsing, favorites import/export, batch multi-selection actions, and safe trash restore/permanent delete. |
 
 ### <a name="TechStack"></a> 🛠 Tech Stack & Architecture
 
@@ -62,10 +66,11 @@ Gallery is engineered following clean architecture and modern Android developmen
 * `Single Activity Architecture`
 * `Material Design 3` & `Dynamic Colors` (Material You)
 * `AndroidX Navigation Compose`
-* `AndroidX Media3 ExoPlayer` (High-Performance Video Engine)
+* `AndroidX Media3 ExoPlayer, Transformer & Effect` (High-Performance Video & Editing Engine)
 * `Coil 3` (Async Image, GIF, SVG, and Video Frame Loading)
 * `AndroidX ExifInterface` (Comprehensive Image Metadata)
-* `OkHttp 4` & `Kotlinx Serialization` (Seamless GitHub Releases Integration)
+* `AndroidX Print` & `FileProvider` (Photo Printing, PDF Export & Secure File Sharing)
+* `OkHttp 5` & `Kotlinx Serialization` (Seamless GitHub Releases & Language Packs Integration)
 * `Gradle Version Catalogs` (`libs.versions.toml`)
 
 ## 🔥 Installation
@@ -81,7 +86,7 @@ Gallery is engineered following clean architecture and modern Android developmen
 
 ## 🔨 Building from Source
 
-To build Gallery locally, make sure you have Android Studio (Ladybug or later) and JDK 17+ installed.
+To build Gallery locally, make sure you have Android Studio (Ladybug or later) and JDK 21 installed.
 
 1. Clone the repository:
    ```bash
@@ -100,7 +105,7 @@ To build Gallery locally, make sure you have Android Studio (Ladybug or later) a
      ```
 
 3. Find the built APK under:
-   `app/build/outputs/apk/debug/app-debug.apk`
+   `app/build/outputs/apk/debug/Gallery-v0.1.0-beta-debug.apk`
 
 > [!WARNING]
 > There is always a possibility of error or device-specific differences, so we assume no responsibility for any inaccuracies.
@@ -113,4 +118,4 @@ Thank you for checking out Gallery. If you have any feedback or suggestions, fee
 **hamzabellouchcontact@gmail.com**
 
 Stay connected and follow us on:  
-[WhatsApp](https://whatsapp.com/channel/0029Vb7MArw0LKZMpjjqOk2P) | [Facebook](https://facebook.com/hamzabellouch1) | [Instagram](https://instagram.com/hamzabellouch0) | [Twitter / X](https://x.com/hamzabellouch0) | [Telegram](https://t.me/hamzabellouch) | [LinkedIn](https://www.linkedin.com/in/hamzabellouch) | [YouTube](https://www.youtube.com/@hamzabellouch)
+[WhatsApp](https://whatsapp.com/channel/0029Vb7MArw0LKZMpjjqOk2P) | [Facebook](https://facebook.com/hamzabellouch1) | [Instagram](https://instagram.com/hamzabellouch0) | [Twitter / X](https://x.com/hamzabellouch0) | [Telegram](https://t.me/hamzabellouch) | [LinkedIn](https://www.linkedin.com/in/hamzabellouch) | [YouTube](https://www.youtube.com/@hamzabellouch) | [TikTok](https://www.tiktok.com/@hamzabellouch0) | [Bluesky](https://bsky.app/profile/hamzabellouch.bsky.social) | [Threads](https://www.threads.com/hamzabellouch0) | [GitHub](https://github.com/hamzabellouch) | [Website](https://hamzabellouch.github.io) | [Google](https://profile.google/@hamzabellouch)
