@@ -8,8 +8,6 @@ import android.database.Cursor
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.provider.MediaStore
 import com.tkno.gallery.data.model.Album
 import com.tkno.gallery.data.model.MediaItem
@@ -21,7 +19,6 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
 import java.io.File
 
 class MediaStoreRepository(private val context: Context) {
@@ -178,11 +175,6 @@ class MediaStoreRepository(private val context: Context) {
                 isOnSdCard = isOnSdCard
             )
         }.sortedByDescending { it.itemCount }
-    }
-
-    suspend fun getAlbums(): List<Album> = withContext(Dispatchers.IO) {
-        val mediaList = fetchMediaItemsSync()
-        return@withContext getAlbumsFromMediaList(mediaList)
     }
 
     private fun getVolumeNames(): List<String> {

@@ -1,6 +1,5 @@
-package com.tkno.gallery.ui.component
+package com.tkno.gallery.ui.components
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer

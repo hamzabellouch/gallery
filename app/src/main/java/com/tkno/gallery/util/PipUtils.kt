@@ -31,8 +31,6 @@ object PipUtils {
         videoWidth: Int = 0,
         videoHeight: Int = 0
     ): PictureInPictureParams? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
-
         val builder = PictureInPictureParams.Builder()
 
         // 1. Aspect Ratio Configuration
@@ -58,11 +56,7 @@ object PipUtils {
             putExtra(EXTRA_CONTROL_TYPE, CONTROL_TYPE_PLAY_PAUSE)
         }
 
-        val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        } else {
-            PendingIntent.FLAG_UPDATE_CURRENT
-        }
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
 
         val pendingIntent = PendingIntent.getBroadcast(
             context,
@@ -88,16 +82,14 @@ object PipUtils {
         videoWidth: Int = 0,
         videoHeight: Int = 0
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val activity = findActivity(context) ?: return
-            try {
-                val params = buildPipParams(context, isPlaying, videoWidth, videoHeight)
-                if (params != null) {
-                    activity.setPictureInPictureParams(params)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+        val activity = findActivity(context) ?: return
+        try {
+            val params = buildPipParams(context, isPlaying, videoWidth, videoHeight)
+            if (params != null) {
+                activity.setPictureInPictureParams(params)
             }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 
@@ -107,16 +99,14 @@ object PipUtils {
         videoWidth: Int = 0,
         videoHeight: Int = 0
     ) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val activity = findActivity(context) ?: return
-            try {
-                val params = buildPipParams(context, isPlaying, videoWidth, videoHeight)
-                if (params != null) {
-                    activity.enterPictureInPictureMode(params)
-                }
-            } catch (e: Exception) {
-                e.printStackTrace()
+        val activity = findActivity(context) ?: return
+        try {
+            val params = buildPipParams(context, isPlaying, videoWidth, videoHeight)
+            if (params != null) {
+                activity.enterPictureInPictureMode(params)
             }
+        } catch (e: Exception) {
+            e.printStackTrace()
         }
     }
 

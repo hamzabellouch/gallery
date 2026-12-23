@@ -1,21 +1,14 @@
 package com.tkno.gallery.ui.screens.player
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.BroadcastReceiver
-import android.content.ContentValues
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
-import android.graphics.PixelFormat
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
-import android.os.Environment
-import android.provider.MediaStore
-import android.util.Rational
 import android.view.LayoutInflater
 import android.view.Surface
 import android.view.SurfaceView
@@ -27,17 +20,20 @@ import kotlin.OptIn
 import androidx.compose.animation.*
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeDown
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -56,21 +52,22 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
-import androidx.compose.ui.res.painterResource
+import coil3.request.bitmapConfig
+import coil3.request.crossfade
+import coil3.size.Precision
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.app.PictureInPictureModeChangedInfo
 import androidx.core.content.ContextCompat
 import androidx.core.util.Consumer
-import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
@@ -78,27 +75,21 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
-import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import com.tkno.gallery.R
 import com.tkno.gallery.data.repository.SettingsManager
 import com.tkno.gallery.util.PipUtils
-import com.tkno.gallery.theme.TaskbarActivePrimaryDark
+import com.tkno.gallery.ui.components.AmbientGlowBackground
 import com.tkno.gallery.ui.components.CustomIcons
+import com.tkno.gallery.ui.components.LiveAmbientVideoView
 import com.tkno.gallery.ui.components.ScrubberThumb
 import com.tkno.gallery.util.FormatUtils
 import com.tkno.gallery.util.VideoEngineManager
 import com.tkno.gallery.util.VideoFrameCaptureUtils
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import androidx.media3.ui.AspectRatioFrameLayout
 
 private fun Context.findActivity(): Activity? {
@@ -126,7 +117,9 @@ fun VideoPlayerScreen(
     onNextClick: (() -> Unit)? = null,
     onPreviousClick: (() -> Unit)? = null,
     captureFrameTrigger: Int = 0,
-    isLooping: Boolean = true
+    isLooping: Boolean = true,
+    sharedPlayer: ExoPlayer? = null,
+    onScrubbingChanged: (Boolean) -> Unit = {}
 ) {
     // Intercept system back button & system back swipe gesture reliably
     BackHandler {
@@ -140,15 +133,11 @@ fun VideoPlayerScreen(
 
     val activity = remember(context) { context.findActivity() as? ComponentActivity }
     var isInPipMode by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                activity?.isInPictureInPictureMode == true
-            } else false
-        )
+        mutableStateOf(activity?.isInPictureInPictureMode == true)
     }
 
     DisposableEffect(activity) {
-        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (activity != null) {
             val listener = Consumer<PictureInPictureModeChangedInfo> { info ->
                 isInPipMode = info.isInPictureInPictureMode
             }
@@ -162,17 +151,24 @@ fun VideoPlayerScreen(
     }
 
 
-    var isPlaying by remember { mutableStateOf(true) }
+    var isPlaying by remember { mutableStateOf(false) }
     var isBuffering by remember { mutableStateOf(true) }
+    var isScrubbing by remember(videoUri) { mutableStateOf(false) }
+    var wasPlayingBeforeScrub by remember(videoUri) { mutableStateOf(false) }
+    var scrubFraction by remember(videoUri) { mutableFloatStateOf(0f) }
     var playbackError by remember { mutableStateOf<String?>(null) }
-    var currentPositionMs by remember { mutableLongStateOf(0L) }
-    var durationMs by remember { mutableLongStateOf(0L) }
+    var autoRetryCount by remember(videoUri) { mutableIntStateOf(0) }
+    var currentPositionMs by remember(videoUri) { mutableLongStateOf(0L) }
+    var durationMs by remember(videoUri) { mutableLongStateOf(0L) }
     var playbackSpeed by remember { mutableFloatStateOf(1.0f) }
-    var videoWidth by remember { mutableIntStateOf(0) }
-    var videoHeight by remember { mutableIntStateOf(0) }
-    var videoFps by remember { mutableFloatStateOf(0f) }
-    var isFirstFrameRendered by remember { mutableStateOf(false) }
+    var videoWidth by remember(videoUri) { mutableIntStateOf(0) }
+    var videoHeight by remember(videoUri) { mutableIntStateOf(0) }
+    var videoPixelRatio by remember(videoUri) { mutableFloatStateOf(1f) }
+    var videoFps by remember(videoUri) { mutableFloatStateOf(0f) }
+    var isFirstFrameRendered by remember(videoUri) { mutableStateOf(false) }
     val primaryAccent = MaterialTheme.colorScheme.primary
+
+    val ambientModeEnabled by SettingsManager.ambientMode.collectAsState()
 
     val seekSeconds by SettingsManager.videoSeekDuration.collectAsState()
     val seekMs = seekSeconds * 1000L
@@ -228,22 +224,13 @@ fun VideoPlayerScreen(
         }
     }
 
-    // MAXIMUM PERFORMANCE STABLE ENGINE: Hardware Accelerated Decoders, Advanced Extractors & Safe Dynamic Buffers
-    val exoPlayer: ExoPlayer = remember(videoUri) {
-        VideoEngineManager.createHardenedPlayer(context).apply {
-            val mediaItem = MediaItem.fromUri(videoUri)
-            setMediaItem(mediaItem)
-            repeatMode = Player.REPEAT_MODE_ONE
-            prepare()
-            playWhenReady = true
-        }
+    // Reuse externally managed ExoPlayer when provided to prevent MediaCodec exhaustion on rapid swipes
+    val ownsPlayer = sharedPlayer == null
+    val exoPlayer: ExoPlayer = remember(sharedPlayer) {
+        sharedPlayer ?: VideoEngineManager.createHardenedPlayer(context)
     }
 
-    LaunchedEffect(isLooping) {
-        exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
-    }
-
-    DisposableEffect(exoPlayer) {
+    DisposableEffect(exoPlayer, ownsPlayer) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
@@ -251,19 +238,30 @@ fun VideoPlayerScreen(
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 isBuffering = playbackState == Player.STATE_BUFFERING
-                if (playbackState == Player.STATE_READY) {
-                    playbackError = null
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        playbackError = null
+                        autoRetryCount = 0
+                        durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                        currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    }
+                    Player.STATE_ENDED, Player.STATE_IDLE -> {
+                        isBuffering = false
+                    }
                 }
             }
 
             override fun onRenderedFirstFrame() {
                 isFirstFrameRendered = true
+                isBuffering = false
                 playbackError = null
+                autoRetryCount = 0
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
                 videoWidth = videoSize.width
                 videoHeight = videoSize.height
+                videoPixelRatio = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
             }
 
             override fun onTracksChanged(tracks: Tracks) {
@@ -281,78 +279,174 @@ fun VideoPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 error.printStackTrace()
-                // Multi-tier recovery: if hardware decoder or track capability fails, try auto recovery
-                val isDecoderError = error.errorCode == PlaybackException.ERROR_CODE_DECODER_INIT_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FAILED ||
-                        error.errorCode == PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED
-
-                if (isDecoderError) {
+                // Bounded retry for transient/decoder-init errors; never retry infinitely
+                if (VideoEngineManager.isRecoverableError(error) &&
+                    autoRetryCount < VideoEngineManager.MAX_AUTO_RETRIES
+                ) {
+                    autoRetryCount++
+                    isBuffering = true
                     try {
                         exoPlayer.prepare()
                         exoPlayer.play()
                         return
                     } catch (_: Exception) {}
                 }
-                playbackError = error.localizedMessage ?: "Playback Error (${error.errorCodeName})"
+                isBuffering = false
+                playbackError = VideoEngineManager.describePlaybackError(error)
             }
         }
         exoPlayer.addListener(listener)
 
         onDispose {
             exoPlayer.removeListener(listener)
-            exoPlayer.stop()
-            exoPlayer.clearMediaItems()
-            exoPlayer.release()
+            if (ownsPlayer) {
+                exoPlayer.stop()
+                exoPlayer.clearMediaItems()
+                exoPlayer.release()
+            }
+        }
+    }
+
+    // Prepare media item AFTER listener is attached so no initial state/error events are missed
+    LaunchedEffect(exoPlayer, videoUri) {
+        isFirstFrameRendered = false
+        isBuffering = true
+        playbackError = null
+        autoRetryCount = 0
+        currentPositionMs = 0L
+        durationMs = 0L
+        videoWidth = 0
+        videoHeight = 0
+        videoPixelRatio = 1f
+        (currentSurfaceView as? LiveAmbientVideoView)?.resetFrameState()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        exoPlayer.setMediaItem(MediaItem.fromUri(videoUri))
+        exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
+        exoPlayer.prepare()
+        exoPlayer.playWhenReady = true
+    }
+
+    LaunchedEffect(exoPlayer, isLooping) {
+        exoPlayer.repeatMode = if (isLooping) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    }
+
+    // Watchdog timeout: never leave the spinner frozen indefinitely if decoder/source stalls
+    LaunchedEffect(exoPlayer, videoUri, isBuffering, playbackError) {
+        if (isBuffering && playbackError == null) {
+            delay(VideoEngineManager.LOADING_TIMEOUT_MS)
+            if (exoPlayer.playbackState == Player.STATE_BUFFERING ||
+                (exoPlayer.playbackState == Player.STATE_IDLE && exoPlayer.playWhenReady)
+            ) {
+                isBuffering = false
+                playbackError = "Video loading timed out. The file may be too heavy or unsupported."
+            }
         }
     }
 
     DisposableEffect(context, exoPlayer) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action == PipUtils.ACTION_PIP_CONTROL) {
-                        if (exoPlayer.isPlaying) {
-                            exoPlayer.pause()
-                        } else {
-                            if (exoPlayer.playbackState == Player.STATE_ENDED) {
-                                exoPlayer.seekTo(0)
-                            }
-                            exoPlayer.play()
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action == PipUtils.ACTION_PIP_CONTROL) {
+                    if (exoPlayer.isPlaying) {
+                        exoPlayer.pause()
+                    } else {
+                        if (exoPlayer.playbackState == Player.STATE_ENDED) {
+                            exoPlayer.seekTo(0)
                         }
+                        exoPlayer.play()
                     }
                 }
             }
-            val filter = IntentFilter(PipUtils.ACTION_PIP_CONTROL)
-            ContextCompat.registerReceiver(
-                context,
-                receiver,
-                filter,
-                ContextCompat.RECEIVER_NOT_EXPORTED
-            )
-            onDispose {
-                try {
-                    context.unregisterReceiver(receiver)
-                } catch (_: Exception) {}
-                PipUtils.disableAutoPip(context)
-            }
-        } else {
-            onDispose {}
+        }
+        val filter = IntentFilter(PipUtils.ACTION_PIP_CONTROL)
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            filter,
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        onDispose {
+            try {
+                context.unregisterReceiver(receiver)
+            } catch (_: Exception) {}
+            PipUtils.disableAutoPip(context)
         }
     }
 
     LaunchedEffect(isPlaying, videoWidth, videoHeight) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            PipUtils.updatePipParams(context, isPlaying, videoWidth, videoHeight)
-        }
+        PipUtils.updatePipParams(context, isPlaying, videoWidth, videoHeight)
     }
 
-    // Progress ticker: Polled only when controls are active to eliminate UI recomposition during fullscreen playback
-    LaunchedEffect(isPlaying, showControls) {
-        if (!showControls) return@LaunchedEffect
+    // Progress ticker: Polled only when controls are active and user is not scrubbing
+    LaunchedEffect(isPlaying, showControls, isScrubbing) {
+        if (!showControls || isScrubbing) return@LaunchedEffect
         while (isPlaying) {
             currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.coerceAtLeast(0L)
-            delay(100L)
+            delay(250L)
+        }
+    }
+
+    DisposableEffect(videoUri) {
+        onDispose {
+            onScrubbingChanged(false)
+        }
+    }
+
+    val sliderInteractionSource = remember(videoUri) { MutableInteractionSource() }
+    val isSliderPressed by sliderInteractionSource.collectIsPressedAsState()
+    val isSliderDragged by sliderInteractionSource.collectIsDraggedAsState()
+
+    val beginScrub: () -> Unit = {
+        if (!isScrubbing) {
+            val dur = exoPlayer.duration.coerceAtLeast(durationMs)
+            if (dur > 0L) durationMs = dur
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            currentPositionMs = pos
+            scrubFraction = if (durationMs > 0L) (pos.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+            wasPlayingBeforeScrub = exoPlayer.isPlaying ||
+                (exoPlayer.playWhenReady && exoPlayer.playbackState != Player.STATE_ENDED && exoPlayer.playbackState != Player.STATE_IDLE)
+            isScrubbing = true
+            onScrubbingChanged(true)
+            exoPlayer.pause()
+        }
+    }
+
+    val finishScrub: () -> Unit = {
+        if (isScrubbing) {
+            val clamped = scrubFraction.coerceIn(0f, 1f)
+            val finalPos = (clamped * durationMs).toLong()
+            if (durationMs > 0L) {
+                currentPositionMs = finalPos
+                exoPlayer.seekTo(finalPos)
+            }
+            val shouldResume = wasPlayingBeforeScrub
+            isScrubbing = false
+            wasPlayingBeforeScrub = false
+            onScrubbingChanged(false)
+            if (shouldResume) {
+                exoPlayer.play()
+            }
+        }
+    }
+
+    LaunchedEffect(sliderInteractionSource, exoPlayer, videoUri) {
+        sliderInteractionSource.interactions.collect { interaction ->
+            if (interaction is PressInteraction.Press || interaction is DragInteraction.Start) {
+                beginScrub()
+            }
+        }
+    }
+
+    // Fallback recovery if a touch/drag gesture is cancelled without triggering onValueChangeFinished
+    LaunchedEffect(isScrubbing, isSliderPressed, isSliderDragged) {
+        if (isScrubbing && !isSliderPressed && !isSliderDragged) {
+            delay(120L)
+            if (isScrubbing && !isSliderPressed && !isSliderDragged) {
+                finishScrub()
+            }
         }
     }
 
@@ -391,7 +485,9 @@ fun VideoPlayerScreen(
                 exoPlayer.seekTo(newPos)
             },
             onDoubleTapRight = {
-                val newPos = (exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration)
+                val dur = exoPlayer.duration
+                val target = exoPlayer.currentPosition + seekMs
+                val newPos = if (dur > 0) target.coerceAtMost(dur) else target.coerceAtLeast(0)
                 exoPlayer.seekTo(newPos)
             },
             onVolumeChange = { volFraction ->
@@ -416,56 +512,128 @@ fun VideoPlayerScreen(
             },
             onSwipeUp = onSwipeUp
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.view_video_player, null, false) as PlayerView).apply {
-                        player = exoPlayer
-                        useController = false
-                        keepScreenOn = true
-                        setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
-                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        setBackgroundColor(android.graphics.Color.TRANSPARENT)
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        setOnTouchListener { _, _ -> false }
+            if (ambientModeEnabled) {
+                AndroidView(
+                    factory = { ctx ->
+                        LiveAmbientVideoView(ctx).apply {
+                            keepScreenOn = true
+                            setAmbientOptions(alpha = 0.65f, glowEnabled = true)
+                            setVideoSize(videoWidth, videoHeight, videoPixelRatio)
+                            onVideoSurfaceAvailable = { surface ->
+                                exoPlayer.setVideoSurface(surface)
+                            }
+                            onVideoSurfaceDestroyed = { surface ->
+                                exoPlayer.clearVideoSurface(surface)
+                            }
+                            currentSurfaceView = this
+                        }
+                    },
+                    update = { liveView ->
+                        liveView.setAmbientOptions(alpha = 0.65f, glowEnabled = true)
+                        liveView.setVideoSize(videoWidth, videoHeight, videoPixelRatio)
+                        liveView.onVideoSurfaceAvailable = { surface ->
+                            exoPlayer.setVideoSurface(surface)
+                        }
+                        liveView.onVideoSurfaceDestroyed = { surface ->
+                            exoPlayer.clearVideoSurface(surface)
+                        }
+                        if (currentSurfaceView !== liveView) {
+                            currentSurfaceView = liveView
+                        }
+                    },
+                    onRelease = { liveView ->
+                        exoPlayer.clearVideoSurface()
+                        liveView.onVideoSurfaceAvailable = null
+                        liveView.onVideoSurfaceDestroyed = null
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        (LayoutInflater.from(ctx).inflate(R.layout.view_video_player, null, false) as PlayerView).apply {
+                            player = exoPlayer
+                            useController = false
+                            keepScreenOn = true
+                            setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
+                            setShutterBackgroundColor(android.graphics.Color.BLACK)
+                            setKeepContentOnPlayerReset(false)
+                            setBackgroundColor(android.graphics.Color.TRANSPARENT)
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            setOnTouchListener { _, _ -> false }
 
-                        val videoSurface = videoSurfaceView
-                        if (videoSurface != null) {
-                            currentSurfaceView = videoSurface
-                            if (videoSurface is SurfaceView) {
-                                videoSurface.holder.setKeepScreenOn(true)
+                            val videoSurface = videoSurfaceView
+                            if (videoSurface != null) {
+                                currentSurfaceView = videoSurface
+                                if (videoSurface is SurfaceView) {
+                                    videoSurface.holder.setKeepScreenOn(true)
+                                }
                             }
                         }
-                    }
-                },
-                update = { playerView ->
-                    if (playerView.player != exoPlayer) {
-                        playerView.player = exoPlayer
-                    }
-                    val videoSurface = playerView.videoSurfaceView
-                    if (videoSurface != null && currentSurfaceView != videoSurface) {
-                        currentSurfaceView = videoSurface
-                    }
-                },
-                modifier = Modifier.fillMaxSize()
-            )
+                    },
+                    update = { playerView ->
+                        if (playerView.player != exoPlayer) {
+                            playerView.player = exoPlayer
+                        }
+                        val videoSurface = playerView.videoSurfaceView
+                        if (videoSurface != null && currentSurfaceView != videoSurface) {
+                            currentSurfaceView = videoSurface
+                        }
+                    },
+                    onRelease = { playerView ->
+                        if (playerView.player === exoPlayer) {
+                            playerView.player = null
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
-        // Mask initial surface & decoder initialization until the first frame is actually rendered
-        if (!isFirstFrameRendered) {
-            AsyncImage(
-                model = ImageRequest.Builder(context)
-                    .data(videoUri)
-                    .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
-                    .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
-                    .build(),
-                contentDescription = null,
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize()
-            )
+        // Mask uninitialized/stale buffer until BOTH the first frame is rendered AND video size is known.
+        // Show the matching static thumbnail glow while loading when Ambient Mode is ON, then smoothly
+        // crossfade out into the live GPU glow (eliminates the black void -> sudden glow pop during swipes).
+        val isVideoReady = isFirstFrameRendered && videoWidth > 0 && videoHeight > 0
+        val placeholderAlpha by animateFloatAsState(
+            targetValue = if (isVideoReady) 0f else 1f,
+            animationSpec = tween(durationMillis = if (isVideoReady) 280 else 0),
+            label = "videoPlaceholderFade"
+        )
+        if (placeholderAlpha > 0.01f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = placeholderAlpha }
+                    .background(Color.Black)
+            ) {
+                if (ambientModeEnabled) {
+                    AmbientGlowBackground(
+                        mediaUri = videoUri,
+                        modifier = Modifier.fillMaxSize(),
+                        enabled = true
+                    )
+                }
+                AsyncImage(
+                    model = remember(videoUri) {
+                        ImageRequest.Builder(context)
+                            .data(videoUri)
+                            .size(384)
+                            .precision(Precision.INEXACT)
+                            .bitmapConfig(Bitmap.Config.HARDWARE)
+                            .crossfade(false)
+                            .memoryCachePolicy(coil3.request.CachePolicy.ENABLED)
+                            .diskCachePolicy(coil3.request.CachePolicy.ENABLED)
+                            .build()
+                    },
+                    contentDescription = null,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // Buffering Indicator
-        if (isBuffering && playbackError == null) {
+        if (isBuffering && !isScrubbing && playbackError == null) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center),
                 color = primaryAccent
@@ -496,6 +664,8 @@ fun VideoPlayerScreen(
                 Button(
                     onClick = {
                         playbackError = null
+                        autoRetryCount = 0
+                        isBuffering = true
                         exoPlayer.prepare()
                         exoPlayer.play()
                     },
@@ -525,6 +695,8 @@ fun VideoPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
+                    val showAsPlaying = isPlaying || (isScrubbing && wasPlayingBeforeScrub)
+
                     if (isDark) {
                         // Original Dark Mode: Clean White Icons on Pure Black background
                         val hasPrev = onPreviousClick != null
@@ -566,15 +738,17 @@ fun VideoPlayerScreen(
                             modifier = Modifier.size(64.dp)
                         ) {
                             Icon(
-                                imageVector = if (isPlaying) CustomIcons.Pause else CustomIcons.PlayArrow,
-                                contentDescription = if (isPlaying) "Pause" else "Play",
+                                imageVector = if (showAsPlaying) CustomIcons.Pause else CustomIcons.PlayArrow,
+                                contentDescription = if (showAsPlaying) "Pause" else "Play",
                                 tint = Color.White,
                                 modifier = Modifier.size(52.dp)
                             )
                         }
 
                         IconButton(onClick = {
-                            exoPlayer.seekTo((exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration))
+                            val dur = exoPlayer.duration
+                            val target = exoPlayer.currentPosition + seekMs
+                            exoPlayer.seekTo(if (dur > 0) target.coerceAtMost(dur) else target.coerceAtLeast(0))
                         }) {
                             Icon(
                                 imageVector = forwardIcon,
@@ -657,8 +831,8 @@ fun VideoPlayerScreen(
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 Icon(
-                                    imageVector = if (isPlaying) CustomIcons.Pause else CustomIcons.PlayArrow,
-                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    imageVector = if (showAsPlaying) CustomIcons.Pause else CustomIcons.PlayArrow,
+                                    contentDescription = if (showAsPlaying) "Pause" else "Play",
                                     tint = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(44.dp)
                                 )
@@ -672,7 +846,9 @@ fun VideoPlayerScreen(
                             modifier = Modifier.size(46.dp)
                         ) {
                             IconButton(onClick = {
-                                exoPlayer.seekTo((exoPlayer.currentPosition + seekMs).coerceAtMost(exoPlayer.duration))
+                                val dur = exoPlayer.duration
+                                val target = exoPlayer.currentPosition + seekMs
+                                exoPlayer.seekTo(if (dur > 0) target.coerceAtMost(dur) else target.coerceAtLeast(0))
                             }) {
                                 Icon(
                                     imageVector = forwardIcon,
@@ -756,16 +932,34 @@ fun VideoPlayerScreen(
                         }
                     }
 
-                    val sliderValue = if (durationMs > 0) currentPositionMs.toFloat() / durationMs.toFloat() else 0f
-                    val sliderState = remember { androidx.compose.material3.SliderState(value = sliderValue) }
-                    sliderState.value = sliderValue
+                    val sliderValue = if (isScrubbing) {
+                        scrubFraction.coerceIn(0f, 1f)
+                    } else if (durationMs > 0L) {
+                        (currentPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val sliderState = remember(videoUri) { androidx.compose.material3.SliderState(value = sliderValue) }
+                    if (!isScrubbing) {
+                        sliderState.value = sliderValue
+                    }
                     Slider(
                         state = sliderState,
                         onValueChange = { fraction ->
-                            val newPosition = (fraction * durationMs).toLong()
-                            exoPlayer.seekTo(newPosition)
-                            currentPositionMs = newPosition
+                            beginScrub()
+                            val clamped = fraction.coerceIn(0f, 1f)
+                            scrubFraction = clamped
+                            sliderState.value = clamped
+                            if (durationMs > 0L) {
+                                val newPosition = (clamped * durationMs).toLong()
+                                currentPositionMs = newPosition
+                                exoPlayer.seekTo(newPosition)
+                            }
                         },
+                        onValueChangeFinished = {
+                            finishScrub()
+                        },
+                        interactionSource = sliderInteractionSource,
                         thumb = {
                             ScrubberThumb(
                                 shape = scrubberShape,
@@ -773,9 +967,9 @@ fun VideoPlayerScreen(
                                 size = if (wideVideoProgressBar) 12.dp else 14.dp
                             )
                         },
-                        track = { sliderState ->
+                        track = { state ->
                             SliderDefaults.Track(
-                                sliderState = sliderState,
+                                sliderState = state,
                                 colors = SliderDefaults.colors(
                                     thumbColor = primaryAccent,
                                     activeTrackColor = primaryAccent,

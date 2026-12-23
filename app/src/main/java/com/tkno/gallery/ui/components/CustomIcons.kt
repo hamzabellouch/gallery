@@ -197,74 +197,6 @@ object CustomIcons {
             return _edit!!
         }
 
-    private var _wandStars: ImageVector? = null
-    val WandStars: ImageVector
-        get() {
-            if (_wandStars != null) return _wandStars!!
-            _wandStars = ImageVector.Builder(
-                name = "wand_stars",
-                defaultWidth = 24.dp,
-                defaultHeight = 24.dp,
-                viewportWidth = 24f,
-                viewportHeight = 24f
-            ).apply {
-                path(
-                    fill = SolidColor(Color.Black),
-                    fillAlpha = 1f,
-                    stroke = null,
-                    strokeAlpha = 1f,
-                    strokeLineWidth = 1f,
-                    strokeLineCap = StrokeCap.Butt,
-                    strokeLineJoin = StrokeJoin.Bevel,
-                    strokeLineMiter = 1f,
-                    pathFillType = PathFillType.Companion.NonZero
-                ) {
-                    moveTo(4.4f, 21f)
-                    lineTo(3f, 19.6f)
-                    lineToRelative(7.53f, -7.55f)
-                    lineTo(6f, 10.93f)
-                    lineTo(10.95f, 7.85f)
-                    lineTo(10.53f, 2f)
-                    lineTo(15f, 5.77f)
-                    lineToRelative(5.4f, -2.2f)
-                    lineTo(18.23f, 9f)
-                    lineTo(22f, 13.45f)
-                    lineToRelative(-5.85f, -0.4f)
-                    lineTo(13.05f, 18f)
-                    lineTo(11.93f, 13.48f)
-                    lineTo(4.4f, 21f)
-                    close()
-                    moveTo(5f, 8f)
-                    lineTo(3f, 6f)
-                    lineTo(5f, 4f)
-                    lineTo(7f, 6f)
-                    lineTo(5f, 8f)
-                    close()
-                    moveToRelative(8.88f, 4.92f)
-                    lineToRelative(1.2f, -1.97f)
-                    lineToRelative(2.33f, 0.18f)
-                    lineTo(15.9f, 9.35f)
-                    lineTo(16.78f, 7.2f)
-                    lineTo(14.63f, 8.07f)
-                    lineTo(12.85f, 6.6f)
-                    lineToRelative(0.17f, 2.3f)
-                    lineToRelative(-1.97f, 1.23f)
-                    lineToRelative(2.25f, 0.55f)
-                    lineToRelative(0.57f, 2.25f)
-                    close()
-                    moveTo(18f, 21f)
-                    lineTo(16f, 19f)
-                    lineToRelative(2f, -2f)
-                    lineToRelative(2f, 2f)
-                    lineToRelative(-2f, 2f)
-                    close()
-                    moveTo(14.23f, 9.75f)
-                    close()
-                }
-            }.build()
-            return _wandStars!!
-        }
-
     private var _share: ImageVector? = null
     val Share: ImageVector
         get() {
@@ -1424,90 +1356,6 @@ object CustomIcons {
             return _skipPrevious!!
         }
 
-    private var _icon2k: ImageVector? = null
-    val Icon2K: ImageVector
-        get() {
-            if (_icon2k != null) return _icon2k!!
-            _icon2k = ImageVector.Builder(
-                name = "icon_2k",
-                defaultWidth = 24.dp,
-                defaultHeight = 24.dp,
-                viewportWidth = 24f,
-                viewportHeight = 24f
-            ).apply {
-                path(
-                    fill = SolidColor(Color.Black),
-                    fillAlpha = 1f,
-                    stroke = null,
-                    strokeAlpha = 1f,
-                    strokeLineWidth = 1f,
-                    strokeLineCap = StrokeCap.Butt,
-                    strokeLineJoin = StrokeJoin.Bevel,
-                    strokeLineMiter = 1f,
-                    pathFillType = PathFillType.NonZero
-                ) {
-                    moveTo(13f, 15f)
-                    horizontalLineToRelative(1.5f)
-                    verticalLineTo(12.75f)
-                    lineTo(16.25f, 15f)
-                    horizontalLineToRelative(1.82f)
-                    lineTo(15.75f, 12f)
-                    lineTo(18.08f, 9f)
-                    horizontalLineTo(16.25f)
-                    lineTo(14.5f, 11.25f)
-                    verticalLineTo(9f)
-                    horizontalLineTo(13f)
-                    verticalLineToRelative(6f)
-                    close()
-                    moveTo(6.5f, 15f)
-                    horizontalLineTo(11f)
-                    verticalLineTo(13.5f)
-                    horizontalLineTo(8f)
-                    verticalLineToRelative(-1f)
-                    horizontalLineToRelative(2f)
-                    quadToRelative(0.43f, 0f, 0.71f, -0.29f)
-                    quadTo(11f, 11.93f, 11f, 11.5f)
-                    verticalLineTo(10f)
-                    quadTo(11f, 9.57f, 10.71f, 9.29f)
-                    reflectiveQuadTo(10f, 9f)
-                    horizontalLineTo(6.5f)
-                    verticalLineToRelative(1.5f)
-                    horizontalLineToRelative(3f)
-                    verticalLineToRelative(1f)
-                    horizontalLineToRelative(-2f)
-                    quadToRelative(-0.42f, 0f, -0.71f, 0.29f)
-                    reflectiveQuadTo(6.5f, 12.5f)
-                    verticalLineTo(15f)
-                    close()
-                    moveTo(5f, 21f)
-                    quadTo(4.18f, 21f, 3.59f, 20.41f)
-                    reflectiveQuadTo(3f, 19f)
-                    verticalLineTo(5f)
-                    quadTo(3f, 4.17f, 3.59f, 3.59f)
-                    reflectiveQuadTo(5f, 3f)
-                    horizontalLineTo(19f)
-                    quadToRelative(0.83f, 0f, 1.41f, 0.59f)
-                    reflectiveQuadTo(21f, 5f)
-                    verticalLineTo(19f)
-                    quadToRelative(0f, 0.82f, -0.59f, 1.41f)
-                    reflectiveQuadTo(19f, 21f)
-                    horizontalLineTo(5f)
-                    close()
-                    moveTo(5f, 19f)
-                    horizontalLineTo(19f)
-                    verticalLineTo(5f)
-                    horizontalLineTo(5f)
-                    verticalLineTo(19f)
-                    close()
-                    moveTo(5f, 5f)
-                    verticalLineTo(19f)
-                    verticalLineTo(5f)
-                    close()
-                }
-            }.build()
-            return _icon2k!!
-        }
-
     private var _repeat: ImageVector? = null
     val Repeat: ImageVector
         get() {
@@ -1835,65 +1683,6 @@ object CustomIcons {
             return _keyboardDoubleArrowDown!!
         }
 
-    private var _moreHoriz: ImageVector? = null
-    val MoreHoriz: ImageVector
-        get() {
-            if (_moreHoriz != null) {
-                return _moreHoriz!!
-            }
-            _moreHoriz = ImageVector.Builder(
-                name = "more_horiz",
-                defaultWidth = 24.dp,
-                defaultHeight = 24.dp,
-                viewportWidth = 24f,
-                viewportHeight = 24f
-            ).apply {
-                path(
-                    fill = SolidColor(Color.Black),
-                    fillAlpha = 1f,
-                    stroke = null,
-                    strokeAlpha = 1f,
-                    strokeLineWidth = 1f,
-                    strokeLineCap = StrokeCap.Butt,
-                    strokeLineJoin = StrokeJoin.Bevel,
-                    strokeLineMiter = 1f,
-                    pathFillType = PathFillType.Companion.NonZero
-                ) {
-                    moveTo(6f, 14f)
-                    quadTo(5.18f, 14f, 4.59f, 13.41f)
-                    reflectiveQuadTo(4f, 12f)
-                    reflectiveQuadTo(4.59f, 10.59f)
-                    reflectiveQuadTo(6f, 10f)
-                    quadToRelative(0.83f, 0f, 1.41f, 0.59f)
-                    quadTo(8f, 11.18f, 8f, 12f)
-                    reflectiveQuadTo(7.41f, 13.41f)
-                    reflectiveQuadTo(6f, 14f)
-                    close()
-                    moveToRelative(6f, 0f)
-                    quadToRelative(-0.82f, 0f, -1.41f, -0.59f)
-                    reflectiveQuadTo(10f, 12f)
-                    reflectiveQuadToRelative(0.59f, -1.41f)
-                    reflectiveQuadTo(12f, 10f)
-                    reflectiveQuadToRelative(1.41f, 0.59f)
-                    quadTo(14f, 11.18f, 14f, 12f)
-                    reflectiveQuadToRelative(-0.59f, 1.41f)
-                    reflectiveQuadTo(12f, 14f)
-                    close()
-                    moveToRelative(6f, 0f)
-                    quadToRelative(-0.82f, 0f, -1.41f, -0.59f)
-                    reflectiveQuadTo(16f, 12f)
-                    reflectiveQuadToRelative(0.59f, -1.41f)
-                    reflectiveQuadTo(18f, 10f)
-                    reflectiveQuadToRelative(1.41f, 0.59f)
-                    quadTo(20f, 11.18f, 20f, 12f)
-                    reflectiveQuadToRelative(-0.59f, 1.41f)
-                    reflectiveQuadTo(18f, 14f)
-                    close()
-                }
-            }.build()
-            return _moreHoriz!!
-        }
-
     private var _screenshotFrame2: ImageVector? = null
     val ScreenshotFrame2: ImageVector
         get() {
@@ -1974,9 +1763,6 @@ object CustomIcons {
             }.build()
             return _screenshotFrame2!!
         }
-
-    val VideoFrameSave: ImageVector
-        get() = ScreenshotFrame2
 
     private var _undo: ImageVector? = null
     val Undo: ImageVector
@@ -2326,58 +2112,6 @@ object CustomIcons {
                 }
             }.build()
             return _smiley!!
-        }
-
-    private var _cropTransform: ImageVector? = null
-    val CropTransform: ImageVector
-        get() {
-            if (_cropTransform != null) return _cropTransform!!
-            _cropTransform = ImageVector.Builder(
-                name = "crop_transform",
-                defaultWidth = 24.dp,
-                defaultHeight = 24.dp,
-                viewportWidth = 24f,
-                viewportHeight = 24f
-            ).apply {
-                path(
-                    stroke = SolidColor(Color.Black),
-                    strokeLineWidth = 2f,
-                    strokeLineCap = StrokeCap.Round,
-                    strokeLineJoin = StrokeJoin.Round
-                ) {
-                    moveTo(7f, 17f)
-                    horizontalLineTo(17f)
-                    verticalLineTo(7f)
-                    moveTo(17f, 7f)
-                    horizontalLineTo(21f)
-                    moveTo(7f, 17f)
-                    verticalLineTo(21f)
-                    moveTo(17f, 7f)
-                    horizontalLineTo(7f)
-                    verticalLineTo(17f)
-                    moveTo(7f, 7f)
-                    horizontalLineTo(3f)
-                    moveTo(7f, 7f)
-                    verticalLineTo(3f)
-                }
-                path(
-                    stroke = SolidColor(Color.Black),
-                    strokeLineWidth = 1.6f,
-                    strokeLineCap = StrokeCap.Round
-                ) {
-                    moveTo(21.5f, 14f)
-                    arcTo(8.5f, 8.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 14f, 21.5f)
-                }
-                path(
-                    stroke = SolidColor(Color.Black),
-                    strokeLineWidth = 1.6f,
-                    strokeLineCap = StrokeCap.Round
-                ) {
-                    moveTo(2.5f, 10f)
-                    arcTo(8.5f, 8.5f, 0f, isMoreThanHalf = false, isPositiveArc = true, 10f, 2.5f)
-                }
-            }.build()
-            return _cropTransform!!
         }
 
     private var _flipHorizontal: ImageVector? = null
@@ -2798,31 +2532,6 @@ object CustomIcons {
                 }
             }.build()
             return _eraser!!
-        }
-
-    private var _eyedropper: ImageVector? = null
-    val Eyedropper: ImageVector
-        get() {
-            if (_eyedropper != null) return _eyedropper!!
-            _eyedropper = ImageVector.Builder(
-                name = "eyedropper",
-                defaultWidth = 24.dp,
-                defaultHeight = 24.dp,
-                viewportWidth = 24f,
-                viewportHeight = 24f
-            ).apply {
-                path(
-                    stroke = SolidColor(Color.Black),
-                    strokeLineWidth = 1.6f,
-                    strokeLineCap = StrokeCap.Round,
-                    strokeLineJoin = StrokeJoin.Round
-                ) {
-                    moveTo(3f, 21f); lineTo(4f, 18f); lineTo(14f, 8f); lineTo(16f, 10f); lineTo(6f, 20f); close()
-                    moveTo(14f, 8f); lineTo(16.5f, 5.5f); lineTo(18.5f, 7.5f); lineTo(16f, 10f)
-                    moveTo(16.5f, 5.5f); lineTo(18f, 4f); lineTo(20f, 6f); lineTo(18.5f, 7.5f)
-                }
-            }.build()
-            return _eyedropper!!
         }
 
     private var _textBackground: ImageVector? = null

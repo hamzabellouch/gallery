@@ -7,9 +7,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.grid.LazyGridLayoutInfo
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -37,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tkno.gallery.data.model.MediaItem
-import com.tkno.gallery.theme.DarkCapsuleSurface
 import com.tkno.gallery.theme.TaskbarActivePrimaryDark
 import com.tkno.gallery.theme.TaskbarActivePrimaryLight
 import com.tkno.gallery.ui.screens.home.GalleryGridLevel
@@ -50,13 +50,190 @@ import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
- * Ultra-Smooth Google Photos-Style Timeline FastScrollbar:
+ * Exact 1:1 visual row mapping matching LazyVerticalGrid's headers and item chunks.
+ * Eliminates nonlinear drift caused by date headers spanning a full row while media items span 1 column.
+ */
+private class GridRowMap(
+    val rowFirstItem: IntArray,
+    val rowTimestampSec: LongArray,
+    val rowIsHeader: BooleanArray,
+    val itemToRow: IntArray
+) {
+    val totalRows: Int get() = rowFirstItem.size
+    val isEmpty: Boolean get() = rowFirstItem.isEmpty()
+}
+
+private fun buildGridRowMap(
+    groupedMedia: Map<String, List<MediaItem>>?,
+    mediaItems: List<MediaItem>,
+    columnCount: Int
+): GridRowMap {
+    val cols = columnCount.coerceAtLeast(1)
+    if (groupedMedia != null && groupedMedia.isNotEmpty()) {
+        val totalItems = groupedMedia.size + groupedMedia.values.sumOf { it.size }
+        val estimatedRows = groupedMedia.size + groupedMedia.values.sumOf { (it.size + cols - 1) / cols }
+        val rowFirstItem = IntArray(estimatedRows)
+        val rowTimestampSec = LongArray(estimatedRows)
+        val rowIsHeader = BooleanArray(estimatedRows)
+        val itemToRow = IntArray(totalItems)
+
+        var itemIdx = 0
+        var rowIdx = 0
+        for ((_, items) in groupedMedia) {
+            val headerTs = items.firstOrNull()?.dateAddedSec ?: 0L
+            rowFirstItem[rowIdx] = itemIdx
+            rowTimestampSec[rowIdx] = headerTs
+            rowIsHeader[rowIdx] = true
+            itemToRow[itemIdx] = rowIdx
+            itemIdx++
+            rowIdx++
+
+            var i = 0
+            while (i < items.size) {
+                val end = (i + cols).coerceAtMost(items.size)
+                rowFirstItem[rowIdx] = itemIdx
+                rowTimestampSec[rowIdx] = items[i].dateAddedSec
+                rowIsHeader[rowIdx] = false
+                while (i < end) {
+                    itemToRow[itemIdx] = rowIdx
+                    itemIdx++
+                    i++
+                }
+                rowIdx++
+            }
+        }
+        return GridRowMap(rowFirstItem, rowTimestampSec, rowIsHeader, itemToRow)
+    }
+
+    val totalItems = mediaItems.size
+    if (totalItems == 0) {
+        return GridRowMap(IntArray(0), LongArray(0), BooleanArray(0), IntArray(0))
+    }
+
+    val totalRows = (totalItems + cols - 1) / cols
+    val rowFirstItem = IntArray(totalRows)
+    val rowTimestampSec = LongArray(totalRows)
+    val rowIsHeader = BooleanArray(totalRows)
+    val itemToRow = IntArray(totalItems)
+
+    var rowIdx = 0
+    var i = 0
+    while (i < totalItems) {
+        val end = (i + cols).coerceAtMost(totalItems)
+        rowFirstItem[rowIdx] = i
+        rowTimestampSec[rowIdx] = mediaItems[i].dateAddedSec
+        rowIsHeader[rowIdx] = false
+        while (i < end) {
+            itemToRow[i] = rowIdx
+            i++
+        }
+        rowIdx++
+    }
+    return GridRowMap(rowFirstItem, rowTimestampSec, rowIsHeader, itemToRow)
+}
+
+/**
+ * Estimates average photo row height in pixels from currently visible items (excluding full-span headers).
+ */
+private fun estimatePhotoRowHeightPx(layoutInfo: LazyGridLayoutInfo, rowMap: GridRowMap): Float {
+    val visible = layoutInfo.visibleItemsInfo
+    if (visible.isEmpty() || rowMap.isEmpty) return 0f
+
+    var sum = 0f
+    var count = 0
+    for (info in visible) {
+        val idx = info.index
+        if (idx in rowMap.itemToRow.indices) {
+            val row = rowMap.itemToRow[idx]
+            if (!rowMap.rowIsHeader[row] && info.size.height > 0) {
+                sum += info.size.height.toFloat()
+                count++
+            }
+        }
+    }
+    return if (count > 0) sum / count else visible.first().size.height.toFloat().coerceAtLeast(0f)
+}
+
+/**
+ * Computes exact normalized scroll progress [0f..1f] using visual rows, sub-row pixel offset,
+ * and visible viewport span so the thumb reaches 0.0 at top and 1.0 at bottom with pixel precision.
+ */
+private fun computeScrollProgress(gridState: LazyGridState, rowMap: GridRowMap): Float {
+    if (rowMap.totalRows <= 1) return 0f
+    if (!gridState.canScrollBackward) return 0f
+    if (!gridState.canScrollForward) return 1f
+
+    val layoutInfo = gridState.layoutInfo
+    val visible = layoutInfo.visibleItemsInfo
+    if (visible.isEmpty()) return 0f
+
+    val avgRowPx = estimatePhotoRowHeightPx(layoutInfo, rowMap)
+    val viewportPx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat().coerceAtLeast(0f)
+    val visibleRowSpan = if (avgRowPx > 0f && viewportPx > 0f) {
+        (viewportPx / avgRowPx).coerceAtLeast(1f)
+    } else {
+        val firstRow = rowMap.itemToRow[visible.first().index.coerceIn(0, rowMap.itemToRow.lastIndex)]
+        val lastRow = rowMap.itemToRow[visible.last().index.coerceIn(0, rowMap.itemToRow.lastIndex)]
+        (lastRow - firstRow + 1).toFloat().coerceAtLeast(1f)
+    }
+
+    val maxScrollableRow = (rowMap.totalRows.toFloat() - visibleRowSpan).coerceAtLeast(1f)
+    val firstIdx = gridState.firstVisibleItemIndex.coerceIn(0, rowMap.itemToRow.lastIndex)
+    val firstRow = rowMap.itemToRow[firstIdx]
+    val firstItemHeight = visible.firstOrNull { it.index == firstIdx }?.size?.height?.toFloat()
+        ?.takeIf { it > 0f } ?: avgRowPx
+    val subRowFraction = if (firstItemHeight > 0f) {
+        (gridState.firstVisibleItemScrollOffset.toFloat() / firstItemHeight).coerceIn(0f, 1f)
+    } else 0f
+
+    return ((firstRow.toFloat() + subRowFraction) / maxScrollableRow).coerceIn(0f, 1f)
+}
+
+/**
+ * Computes exact (itemIndex, scrollOffsetPx) for a normalized drag progress [0f..1f].
+ */
+private fun computeScrollTarget(
+    progress: Float,
+    gridState: LazyGridState,
+    rowMap: GridRowMap
+): Pair<Int, Int> {
+    if (rowMap.isEmpty) return 0 to 0
+    val p = progress.coerceIn(0f, 1f)
+    if (p <= 0f) return 0 to 0
+
+    val layoutInfo = gridState.layoutInfo
+    val avgRowPx = estimatePhotoRowHeightPx(layoutInfo, rowMap)
+    val viewportPx = (layoutInfo.viewportEndOffset - layoutInfo.viewportStartOffset).toFloat().coerceAtLeast(0f)
+    val visibleRowSpan = if (avgRowPx > 0f && viewportPx > 0f) {
+        (viewportPx / avgRowPx).coerceAtLeast(1f)
+    } else 1f
+
+    val maxScrollableRow = (rowMap.totalRows.toFloat() - visibleRowSpan).coerceAtLeast(1f)
+    if (p >= 0.999f) {
+        val lastRow = (rowMap.totalRows - 1).coerceAtLeast(0)
+        return rowMap.rowFirstItem[lastRow] to 0
+    }
+
+    val targetRowFloat = (p * maxScrollableRow).coerceIn(0f, (rowMap.totalRows - 1).coerceAtLeast(0).toFloat())
+    val targetRow = targetRowFloat.toInt().coerceIn(0, rowMap.rowFirstItem.lastIndex)
+    val targetItem = rowMap.rowFirstItem[targetRow]
+    val subRowOffsetPx = if (!rowMap.rowIsHeader[targetRow] && avgRowPx > 0f) {
+        ((targetRowFloat - targetRow) * avgRowPx).roundToInt().coerceAtLeast(0)
+    } else 0
+    return targetItem to subRowOffsetPx
+}
+
+/**
+ * High-Precision Google Photos-Style Timeline FastScrollbar:
  *
- * 1. Zero-Recomposition Scrolling: Progress is read exclusively in graphicsLayer Draw phase on the GPU.
- * 2. Rock-Solid Index Synchronization: Non-oscillating formula prevents jumps or flutter across date headers.
- * 3. Frame-Synced Flow Dispatcher: Deduplicates redundant scroll events to guarantee 60-120fps fluid scrolling.
- * 4. Seamless Drag-to-Rest Handoff: Eliminates snap-back and sudden position jerks when stopping anywhere.
- * 5. Isolated Floating Date Pill: Updates only when the month/year header string changes.
+ * 1. Exact Visual Row Mapping: Aligns thumb position 1:1 with real rows (date headers + column chunks),
+ *    eliminating nonlinear jumps between sparse and dense date sections.
+ * 2. Sub-Row Pixel Precision: Includes `firstVisibleItemScrollOffset` and viewport row span so the thumb
+ *    glides pixel-by-pixel from 0% (exact top) to 100% (exact bottom).
+ * 3. Zero-Jump Drag Grab: Locks smoothly under the finger on drag start with no offset snap, and keeps
+ *    `pointerInput` alive across minor layout height changes.
+ * 4. Frame-Synced Conflated Scrolling: Jumps directly to the latest drag target at most once per frame.
+ * 5. Crisp High-Contrast Handle: Sharp anti-aliased circular thumb with subtle border ring.
  */
 @Composable
 fun FastScrollbar(
@@ -77,7 +254,6 @@ fun FastScrollbar(
     val density = LocalDensity.current
     val haptic = LocalHapticFeedback.current
 
-    // Resolve matching active theme accent color
     val prefs = remember(context) { context.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE) }
     val isDynamicColor = prefs.getBoolean("dynamic_color", true)
     val dynamicColorIcons = prefs.getBoolean("dynamic_color_icons", false)
@@ -94,12 +270,12 @@ fun FastScrollbar(
     var isVisible by remember { mutableStateOf(false) }
     var trackHeightPx by remember { mutableFloatStateOf(0f) }
 
-    val handleSizeDp = 38.dp
+    val handleSizeDp = 40.dp
     val handleSizePx = remember(density) { with(density) { handleSizeDp.toPx() } }
 
     var lastMonthText by remember { mutableStateOf("") }
 
-    // Auto-hide timer: Stays visible while scrolling/dragging and smoothly fades out after 2.5s of rest
+    // Auto-hide timer: stays visible while scrolling/dragging, fades out after 2.5s of rest
     LaunchedEffect(gridState.isScrollInProgress, isDragging) {
         if (gridState.isScrollInProgress || isDragging) {
             isVisible = true
@@ -109,91 +285,73 @@ fun FastScrollbar(
         }
     }
 
-    // Build exact 1:1 array of timestamps matching every item in LazyVerticalGrid (headers + media items)
-    val gridTimestamps = remember(groupedMedia, mediaItems) {
-        if (groupedMedia != null && groupedMedia.isNotEmpty()) {
-            val total = groupedMedia.size + groupedMedia.values.sumOf { it.size }
-            val array = LongArray(total)
-            var idx = 0
-            for ((_, items) in groupedMedia) {
-                val headerTs = items.firstOrNull()?.dateAddedSec ?: 0L
-                array[idx++] = headerTs
-                for (item in items) {
-                    array[idx++] = item.dateAddedSec
-                }
-            }
-            array
-        } else {
-            LongArray(mediaItems.size) { mediaItems[it].dateAddedSec }
-        }
+    // Build exact visual row map matching LazyVerticalGrid headers and column chunks
+    val rowMap = remember(groupedMedia, mediaItems, columnCount) {
+        buildGridRowMap(groupedMedia, mediaItems, columnCount)
     }
+    val latestRowMap by rememberUpdatedState(rowMap)
 
-    val totalGridItems = remember(gridTimestamps.size, gridState.layoutInfo.totalItemsCount) {
-        if (gridTimestamps.isNotEmpty()) gridTimestamps.size
-        else gridState.layoutInfo.totalItemsCount.coerceAtLeast(1)
-    }
-
-    val maxScrollIndex = remember(totalGridItems) {
-        (totalGridItems - 1).coerceAtLeast(1)
-    }
-
-    // Drag offset tracking
+    // Drag progress tracking (0f..1f)
     var dragProgress by remember { mutableFloatStateOf(0f) }
-    val targetIndexState = remember { mutableIntStateOf(0) }
+    val targetProgressState = remember { mutableFloatStateOf(0f) }
     var isFastScrubbing by remember { mutableStateOf(false) }
 
     LaunchedEffect(isFastScrubbing) {
         onFastScrollStateChange(isFastScrubbing)
     }
 
-    // High-efficiency, Frame-Synced & Conflated Scroll Dispatcher:
-    // - .conflate() skips intermediate scroll targets when dragging fast, jumping directly to the latest position
-    // - withFrameNanos{} paces scrollToItem to at most once per display frame so touch input never stutters
-    // - Settles isFastScrubbing back to false after 120ms of pause so thumbnails load even while holding the thumb
+    // Frame-synced, conflated scroll dispatcher using exact row + sub-row offset targets
     LaunchedEffect(isDragging) {
         if (isDragging) {
             var settleJob: Job? = null
-            snapshotFlow { targetIndexState.intValue }
+            var lastItem = -1
+            var lastOffset = -1
+            snapshotFlow { targetProgressState.floatValue }
                 .distinctUntilChanged()
                 .conflate()
-                .collect { targetIndex ->
-                    isFastScrubbing = true
-                    settleJob?.cancel()
-                    settleJob = launch {
-                        delay(120)
-                        isFastScrubbing = false
+                .collect { progress ->
+                    val map = latestRowMap
+                    val (itemIdx, offsetPx) = computeScrollTarget(progress, gridState, map)
+                    if (itemIdx != lastItem || offsetPx != lastOffset) {
+                        lastItem = itemIdx
+                        lastOffset = offsetPx
+                        isFastScrubbing = true
+                        settleJob?.cancel()
+                        settleJob = launch {
+                            delay(220)
+                            isFastScrubbing = false
+                        }
+                        gridState.scrollToItem(itemIdx, offsetPx)
+                        withFrameNanos { }
                     }
-                    gridState.scrollToItem(targetIndex, 0)
-                    withFrameNanos { }
                 }
         } else {
             isFastScrubbing = false
         }
     }
 
-    // Exact Date text corresponding to the current visible section/row on screen or drag position
-    val currentDateText by remember(gridTimestamps, gridLevel) {
+    // Exact floating date pill matching the active visual row
+    val currentDateText by remember(rowMap, gridLevel) {
         derivedStateOf {
-            if (gridTimestamps.isEmpty()) return@derivedStateOf ""
-
-            val timestampSec: Long = if (isDragging) {
-                val targetIndex = (dragProgress * maxScrollIndex).roundToInt()
-                    .coerceIn(0, gridTimestamps.size - 1)
-                gridTimestamps[targetIndex]
+            if (rowMap.isEmpty) return@derivedStateOf ""
+            val rowIdx = if (isDragging) {
+                val (targetItem, _) = computeScrollTarget(dragProgress, gridState, rowMap)
+                rowMap.itemToRow[targetItem.coerceIn(0, rowMap.itemToRow.lastIndex)]
             } else {
-                val topmostIndex = gridState.firstVisibleItemIndex.coerceIn(0, (gridTimestamps.size - 1).coerceAtLeast(0))
-                gridTimestamps[topmostIndex]
+                val topItem = gridState.firstVisibleItemIndex.coerceIn(0, rowMap.itemToRow.lastIndex)
+                rowMap.itemToRow[topItem]
             }
-
+            val timestampSec = rowMap.rowTimestampSec[rowIdx.coerceIn(0, rowMap.rowTimestampSec.lastIndex)]
             if (timestampSec == 0L) ""
             else when (gridLevel) {
                 GalleryGridLevel.Year -> FormatUtils.formatYearHeader(timestampSec)
-                GalleryGridLevel.Month, GalleryGridLevel.Large, GalleryGridLevel.Medium -> FormatUtils.formatMonthHeader(timestampSec)
+                GalleryGridLevel.Month, GalleryGridLevel.Large, GalleryGridLevel.Medium ->
+                    FormatUtils.formatMonthHeader(timestampSec)
             }
         }
     }
 
-    // Trigger haptic tick on date/month boundary change during scroll or drag
+    // Subtle haptic tick when crossing date/month boundaries
     LaunchedEffect(currentDateText) {
         if (currentDateText.isNotBlank() && currentDateText != lastMonthText) {
             if (lastMonthText.isNotBlank() && (isDragging || gridState.isScrollInProgress)) {
@@ -202,6 +360,9 @@ fun FastScrollbar(
             lastMonthText = currentDateText
         }
     }
+
+    val maxScrollTravelPx = (trackHeightPx - handleSizePx).coerceAtLeast(0f)
+    val latestMaxScrollTravelPx by rememberUpdatedState(maxScrollTravelPx)
 
     AnimatedVisibility(
         visible = isVisible,
@@ -221,8 +382,6 @@ fun FastScrollbar(
                 },
             contentAlignment = Alignment.TopEnd
         ) {
-            val maxScrollTravelPx = (trackHeightPx - handleSizePx).coerceAtLeast(0f)
-
             // 1. Sleek vertical track guideline matching theme accent
             Box(
                 modifier = Modifier
@@ -230,20 +389,15 @@ fun FastScrollbar(
                     .width(3.dp)
                     .fillMaxHeight()
                     .clip(RoundedCornerShape(1.5.dp))
-                    .background(primaryColor.copy(alpha = 0.20f))
+                    .background(primaryColor.copy(alpha = 0.22f))
             )
 
-            // 2. Continuous Progress Fill Indicator (GPU GraphicsLayer Translated with ZERO recompositions)
+            // 2. Continuous Progress Fill Indicator (GPU GraphicsLayer Translated, ZERO recompositions)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
                     .graphicsLayer {
-                        val prog = if (isDragging) {
-                            dragProgress
-                        } else {
-                            if (totalGridItems <= 1) 0f
-                            else (gridState.firstVisibleItemIndex.toFloat() / maxScrollIndex.toFloat()).coerceIn(0f, 1f)
-                        }
+                        val prog = if (isDragging) dragProgress else computeScrollProgress(gridState, rowMap)
                         translationY = (prog * maxScrollTravelPx).coerceIn(0f, maxScrollTravelPx)
                     }
                     .width(3.5.dp)
@@ -252,34 +406,24 @@ fun FastScrollbar(
                     .background(primaryColor)
             )
 
-            // 3. Interactive Floating Drag Handle & Floating Date Pill (GPU GraphicsLayer Translated)
+            // 3. Interactive Floating Drag Handle & Floating Date Pill
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
                 modifier = Modifier
                     .padding(end = 8.dp)
                     .graphicsLayer {
-                        val prog = if (isDragging) {
-                            dragProgress
-                        } else {
-                            if (totalGridItems <= 1) 0f
-                            else (gridState.firstVisibleItemIndex.toFloat() / maxScrollIndex.toFloat()).coerceIn(0f, 1f)
-                        }
+                        val prog = if (isDragging) dragProgress else computeScrollProgress(gridState, rowMap)
                         translationY = (prog * maxScrollTravelPx).coerceIn(0f, maxScrollTravelPx)
                     }
-                    .pointerInput(totalGridItems, maxScrollTravelPx) {
+                    .pointerInput(Unit) {
                         detectVerticalDragGestures(
-                            onDragStart = { offset ->
+                            onDragStart = {
+                                // Lock cleanly at current visual progress — zero snap/jump on touch!
+                                val startProg = computeScrollProgress(gridState, latestRowMap)
+                                dragProgress = startProg
+                                targetProgressState.floatValue = startProg
                                 isDragging = true
-                                if (maxScrollTravelPx > 0f) {
-                                    val currentProg = if (totalGridItems <= 1) 0f else (gridState.firstVisibleItemIndex.toFloat() / maxScrollIndex.toFloat()).coerceIn(0f, 1f)
-                                    val startY = offset.y + (currentProg * maxScrollTravelPx)
-                                    val startProg = (startY / maxScrollTravelPx).coerceIn(0f, 1f)
-                                    dragProgress = startProg
-                                    val targetIndex = (startProg * maxScrollIndex).roundToInt()
-                                        .coerceIn(0, totalGridItems - 1)
-                                    targetIndexState.intValue = targetIndex
-                                }
                             },
                             onDragEnd = {
                                 isFastScrubbing = false
@@ -294,14 +438,11 @@ fun FastScrollbar(
                             },
                             onVerticalDrag = { change, dragAmount ->
                                 change.consume()
-                                if (maxScrollTravelPx > 0f && totalGridItems > 0) {
-                                    val deltaProgress = dragAmount / maxScrollTravelPx
-                                    val newProgress = (dragProgress + deltaProgress).coerceIn(0f, 1f)
+                                val travel = latestMaxScrollTravelPx
+                                if (travel > 0f && !latestRowMap.isEmpty) {
+                                    val newProgress = (dragProgress + dragAmount / travel).coerceIn(0f, 1f)
                                     dragProgress = newProgress
-
-                                    val targetIndex = (newProgress * maxScrollIndex).roundToInt()
-                                        .coerceIn(0, totalGridItems - 1)
-                                    targetIndexState.intValue = targetIndex
+                                    targetProgressState.floatValue = newProgress
                                 }
                             }
                         )
@@ -330,7 +471,12 @@ fun FastScrollbar(
                     }
                 }
 
-                // Smooth Drag Handle Button
+                // Crisp High-Contrast Circular Drag Handle with subtle border ring
+                val borderColor = if (isDark) {
+                    Color.White.copy(alpha = 0.16f)
+                } else {
+                    Color.Black.copy(alpha = 0.10f)
+                }
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -338,12 +484,13 @@ fun FastScrollbar(
                         .shadow(elevation = 6.dp, shape = CircleShape)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .border(width = 1.dp, color = borderColor, shape = CircleShape)
                 ) {
                     Icon(
                         imageVector = Icons.Default.UnfoldMore,
                         contentDescription = "Timeline Fast Scroll",
                         tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(22.dp)
                     )
                 }
             }

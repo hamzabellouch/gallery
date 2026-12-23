@@ -36,13 +36,13 @@ object SettingsManager {
     // Default Values
     const val DEFAULT_SHOW_RESOLUTION_BADGES = false
     const val DEFAULT_CARD_ROUNDED_CORNERS = true
-    const val DEFAULT_AMBIENT_GLOW = true
+    const val DEFAULT_AMBIENT_MODE = true
     const val DEFAULT_USE_CLASSIC_TASKBAR = false
     const val DEFAULT_HIDE_NAVIGATION_LABELS = false
     const val DEFAULT_ANIMATE_TASKBAR_INDICATOR = true
     const val DEFAULT_CLASSIC_VIEWER_BAR = false
     const val DEFAULT_VIDEO_SEEK_DURATION = 5
-    val DEFAULT_VIDEO_SCRUBBER_SHAPE = ScrubberShape.CIRCLE.key
+    private val DEFAULT_VIDEO_SCRUBBER_SHAPE = ScrubberShape.CIRCLE.key
     const val DEFAULT_WIDE_VIDEO_PROGRESS_BAR = true
 
     private lateinit var prefs: SharedPreferences
@@ -53,8 +53,8 @@ object SettingsManager {
     private val _cardRoundedCorners = MutableStateFlow(DEFAULT_CARD_ROUNDED_CORNERS)
     val cardRoundedCorners: StateFlow<Boolean> = _cardRoundedCorners.asStateFlow()
 
-    private val _ambientGlow = MutableStateFlow(DEFAULT_AMBIENT_GLOW)
-    val ambientGlow: StateFlow<Boolean> = _ambientGlow.asStateFlow()
+    private val _ambientMode = MutableStateFlow(DEFAULT_AMBIENT_MODE)
+    val ambientMode: StateFlow<Boolean> = _ambientMode.asStateFlow()
 
     private val _useClassicTaskbar = MutableStateFlow(DEFAULT_USE_CLASSIC_TASKBAR)
     val useClassicTaskbar: StateFlow<Boolean> = _useClassicTaskbar.asStateFlow()
@@ -82,7 +82,7 @@ object SettingsManager {
         when (key) {
             KEY_SHOW_RESOLUTION_BADGES -> _showResolutionBadges.value = p.getBoolean(KEY_SHOW_RESOLUTION_BADGES, DEFAULT_SHOW_RESOLUTION_BADGES)
             KEY_CARD_ROUNDED_CORNERS -> _cardRoundedCorners.value = p.getBoolean(KEY_CARD_ROUNDED_CORNERS, DEFAULT_CARD_ROUNDED_CORNERS)
-            KEY_AMBIENT_GLOW -> _ambientGlow.value = p.getBoolean(KEY_AMBIENT_GLOW, DEFAULT_AMBIENT_GLOW)
+            KEY_AMBIENT_GLOW -> _ambientMode.value = p.getBoolean(KEY_AMBIENT_GLOW, DEFAULT_AMBIENT_MODE)
             KEY_USE_CLASSIC_TASKBAR -> _useClassicTaskbar.value = p.getBoolean(KEY_USE_CLASSIC_TASKBAR, DEFAULT_USE_CLASSIC_TASKBAR)
             KEY_HIDE_NAVIGATION_LABELS -> _hideNavigationLabels.value = p.getBoolean(KEY_HIDE_NAVIGATION_LABELS, DEFAULT_HIDE_NAVIGATION_LABELS)
             KEY_ANIMATE_TASKBAR_INDICATOR -> _animateTaskbarIndicator.value = p.getBoolean(KEY_ANIMATE_TASKBAR_INDICATOR, DEFAULT_ANIMATE_TASKBAR_INDICATOR)
@@ -101,7 +101,7 @@ object SettingsManager {
         // Read initial persisted state
         _showResolutionBadges.value = prefs.getBoolean(KEY_SHOW_RESOLUTION_BADGES, DEFAULT_SHOW_RESOLUTION_BADGES)
         _cardRoundedCorners.value = prefs.getBoolean(KEY_CARD_ROUNDED_CORNERS, DEFAULT_CARD_ROUNDED_CORNERS)
-        _ambientGlow.value = prefs.getBoolean(KEY_AMBIENT_GLOW, DEFAULT_AMBIENT_GLOW)
+        _ambientMode.value = prefs.getBoolean(KEY_AMBIENT_GLOW, DEFAULT_AMBIENT_MODE)
         _useClassicTaskbar.value = prefs.getBoolean(KEY_USE_CLASSIC_TASKBAR, DEFAULT_USE_CLASSIC_TASKBAR)
         _hideNavigationLabels.value = prefs.getBoolean(KEY_HIDE_NAVIGATION_LABELS, DEFAULT_HIDE_NAVIGATION_LABELS)
         _animateTaskbarIndicator.value = prefs.getBoolean(KEY_ANIMATE_TASKBAR_INDICATOR, DEFAULT_ANIMATE_TASKBAR_INDICATOR)
@@ -132,9 +132,9 @@ object SettingsManager {
         prefs.edit().putBoolean(KEY_CARD_ROUNDED_CORNERS, enabled).commit()
     }
 
-    fun setAmbientGlow(enabled: Boolean) {
+    fun setAmbientMode(enabled: Boolean) {
         ensureInitialized()
-        _ambientGlow.value = enabled
+        _ambientMode.value = enabled
         prefs.edit().putBoolean(KEY_AMBIENT_GLOW, enabled).commit()
     }
 

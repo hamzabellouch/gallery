@@ -45,7 +45,6 @@ import coil3.request.crossfade
 import coil3.size.Precision
 import com.tkno.gallery.data.model.MediaItem
 import com.tkno.gallery.data.model.ResolutionBadge
-import com.tkno.gallery.theme.DarkCapsuleSurface
 import com.tkno.gallery.util.FormatUtils
 
 private val overlayGradient = Brush.verticalGradient(
@@ -56,9 +55,10 @@ private val overlayGradient = Brush.verticalGradient(
     )
 )
 
-private val shapeYear = RoundedCornerShape(1.dp)
-private val shapeMonth = RoundedCornerShape(3.dp)
-private val shapeDefault = RoundedCornerShape(8.dp)
+private val shapeYear = RoundedCornerShape(4.dp)
+private val shapeMonth = RoundedCornerShape(6.dp)
+private val shapeMedium = RoundedCornerShape(10.dp)
+private val shapeDefault = RoundedCornerShape(14.dp)
 
 private val paddingYear = 0.5.dp
 private val paddingMonth = 1.dp
@@ -88,6 +88,7 @@ fun MediaGridItem(
         when {
             columnCount >= 10 -> shapeYear
             columnCount >= 7 -> shapeMonth
+            columnCount >= 4 -> shapeMedium
             else -> shapeDefault
         }
     } else {
@@ -125,8 +126,8 @@ fun MediaGridItem(
                 animatedVisibilityScope = animatedVisibilityScope,
                 boundsTransform = { _, _ ->
                     spring(
-                        dampingRatio = 0.82f,
-                        stiffness = 380f
+                        dampingRatio = 0.88f,
+                        stiffness = 500f
                     )
                 }
             )
@@ -153,13 +154,7 @@ fun MediaGridItem(
                     .data(item.uri)
                     .size(targetThumbnailPx)
                     .precision(Precision.INEXACT)
-                    .bitmapConfig(
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                            Bitmap.Config.HARDWARE
-                        } else {
-                            Bitmap.Config.RGB_565
-                        }
-                    )
+                    .bitmapConfig(Bitmap.Config.HARDWARE)
                     .crossfade(false)
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
@@ -223,6 +218,13 @@ fun MediaGridItem(
             }
         }
 
+        val isGif = remember(item.mimeType, item.name) {
+            !item.isVideo && (
+                item.mimeType.contains("gif", ignoreCase = true) ||
+                    item.name.endsWith(".gif", ignoreCase = true)
+                )
+        }
+
         // Overlays and badges are only shown on larger zoom levels (columns <= 4) and when not fast-scrubbing
         if (!isFastScrolling && columnCount <= 4 && !isSelectionMode) {
             val badge = item.resolutionBadge
@@ -234,6 +236,44 @@ fun MediaGridItem(
                         .fillMaxSize()
                         .background(overlayGradient)
                 )
+            }
+
+            // Centered circular GIF badge (with outer double-ring cue for animated GIFs)
+            if (isGif) {
+                val outerRingSize = if (columnCount == 4) 36.dp else 44.dp
+                val innerCircleSize = if (columnCount == 4) 30.dp else 36.dp
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(outerRingSize)
+                        .border(
+                            width = 1.dp,
+                            color = Color.White.copy(alpha = 0.45f),
+                            shape = CircleShape
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(innerCircleSize)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .border(
+                                width = 1.2.dp,
+                                color = Color.White.copy(alpha = 0.88f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "GIF",
+                            color = Color.White,
+                            fontSize = if (columnCount == 4) 8.5.sp else 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.5.sp
+                        )
+                    }
+                }
             }
 
             // Top-Right Resolution Badge (8K, 4K, 2K, Full HD, HD)
@@ -330,6 +370,22 @@ fun MediaGridItem(
                             modifier = Modifier.size(7.dp)
                         )
                     }
+                }
+            } else if (isGif) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.58f),
+                    modifier = Modifier
+                        .align(AbsoluteAlignment.BottomLeft)
+                        .padding(1.5.dp)
+                ) {
+                    Text(
+                        text = "GIF",
+                        color = Color.White,
+                        fontSize = 6.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 3.dp, vertical = 1.dp)
+                    )
                 }
             }
 

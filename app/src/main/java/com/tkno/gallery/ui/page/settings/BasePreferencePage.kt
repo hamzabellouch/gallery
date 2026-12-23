@@ -18,7 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.unit.dp
-import com.tkno.gallery.ui.component.BackButton
+import com.tkno.gallery.ui.components.BackButton
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

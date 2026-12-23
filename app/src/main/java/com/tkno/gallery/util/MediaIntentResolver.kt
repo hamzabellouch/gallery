@@ -7,7 +7,6 @@ import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
 import android.os.Parcelable
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -254,51 +253,5 @@ object MediaIntentResolver {
             bucketId = albumName.hashCode().toString(),
             volumeName = "external"
         )
-    }
-
-    fun findMatchingMediaItem(
-        targetItem: MediaItem,
-        mediaList: List<MediaItem>
-    ): MediaItem? {
-        val targetUri = targetItem.uri
-        val targetUriStr = targetUri.toString()
-        val targetPath = targetItem.path
-        val targetName = targetItem.name
-
-        // 1. Direct URI matching
-        mediaList.find { it.uri == targetUri || it.uri.toString() == targetUriStr }?.let { return it }
-
-        // 2. ID matching
-        try {
-            val parsedId = ContentUris.parseId(targetUri)
-            mediaList.find { it.id == parsedId }?.let { return it }
-        } catch (_: Throwable) {
-            if (targetItem.id > 0L) {
-                mediaList.find { it.id == targetItem.id }?.let { return it }
-            }
-        }
-
-        // 3. Exact Path matching
-        if (targetPath.isNotBlank()) {
-            mediaList.find { it.path.equals(targetPath, ignoreCase = true) }?.let { return it }
-        }
-
-        // 4. Filename / Last path segment matching
-        val lastSegment = targetUri.lastPathSegment
-        if (!lastSegment.isNullOrBlank()) {
-            mediaList.find {
-                it.name.equals(lastSegment, ignoreCase = true) ||
-                        it.path.endsWith("/$lastSegment", ignoreCase = true)
-            }?.let { return it }
-        }
-
-        if (targetName.isNotBlank() && !targetName.startsWith("Media_")) {
-            mediaList.find {
-                it.name.equals(targetName, ignoreCase = true) ||
-                        it.path.endsWith("/$targetName", ignoreCase = true)
-            }?.let { return it }
-        }
-
-        return null
     }
 }

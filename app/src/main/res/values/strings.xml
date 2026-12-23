@@ -1,12 +1,10 @@
-<?xml version='1.0' encoding='utf-8'?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Gallery</string>
     <string name="settings">Settings</string>
     <string name="general_settings_desc">App preferences and options</string>
     <string name="download">Download</string>
     <string name="general_settings">General</string>
     <string name="language">Display language</string>
-    <string name="confirm">Confirm</string>
     <string name="dismiss">Cancel</string>
     <string name="about">About</string>
     <string name="back">Back</string>
@@ -24,9 +22,7 @@
     <string name="on">On</string>
     <string name="off">Off</string>
     <string name="cancel">Cancel</string>
-    <string name="paste">Paste</string>
     <string name="close">Close</string>
-    <string name="to">End</string>
     <string name="translate">Translate</string>
     <string name="translate_desc">Help translate this app on GitHub repository</string>
     <string name="github_issue">GitHub issue</string>
@@ -75,25 +71,18 @@
     <string name="dynamic_color">Dynamic color</string>
     <string name="dynamic_color_desc">Apply colors from wallpapers to the app theme</string>
     <string name="dynamic_color_icons">Icon color mode</string>
-    <string name="dynamic_color_icons_desc">Choose whether icons use original colors or dynamic colors</string>
     <string name="icon_color_original">Show original icon color</string>
-    <string name="icon_color_original_desc">Keep default static colors for icons</string>
     <string name="icon_color_dynamic">Show dynamic color in icons</string>
-    <string name="icon_color_dynamic_desc">Apply wallpaper dynamic colors to icons</string>
     <string name="website">Website</string>
     <string name="look_and_feel">Look &amp; feel</string>
     <string name="auto_update">Auto update</string>
     <string name="suggested">Suggested</string>
-    <string name="all_languages">All languages</string>
     <string name="trouble_shooting">Troubleshooting</string>
-    <string name="issue_tracker">Issue tracker</string>
     <string name="issue_tracker_hint">Encountered an error? Before reporting a new issue, please search our issue tracker. Many common problems have already been addressed and documented there.</string>
     <string name="menu">Menu</string>
-    <string name="scan">Scan</string>
     <string name="contact">Contact</string>
     <string name="contact_desc">Contact the developer to add new features in Gallery</string>
-    <string name="links_issue_tracker">Gallery Issue Tracker</string>
-    <string name="clear_history">Clear History</string>
+    <string name="gallery_issue_tracker">Gallery Issue Tracker</string>
     <string name="contact_developer">Contact Developer</string>
     <string name="contact_developer_confirm">Do you want to open Gmail to contact the developer?</string>
     <string name="github_stars">GitHub Stars</string>
@@ -101,19 +90,11 @@
     <string name="package_name">Package name</string>
     <string name="privacy_policy">Privacy policy</string>
     <string name="privacy_policy_desc">Read our privacy policy and terms</string>
-    <string name="done">Done</string>
-    <string name="downloading">Downloading...</string>
+    <string name="downloading">Downloading…</string>
     <string name="downloaded_successfully">Downloaded successfully</string>
-    <string name="installer_auto_open">The installer should open automatically.</string>
     <string name="stable">Stable</string>
-    <string name="currently_unavailable">Currently unavailable</string>
-    <string name="preview">Preview</string>
     <string name="early_access">Early access</string>
-    <string name="pre_release_desc">Install pre-release builds to preview new features and changes.\n\nThere will be some instability in these versions, so please don\'t hesitate to give us feedback if you experience any problems to help us improve the app for the future.</string>
     <string name="nav_menu">Menu</string>
-    <string name="new_update_available">New Update Available</string>
-    <string name="new_update_desc">Version %1$s is available. Tap to download and install.</string>
-    <string name="update_directory">Update directory</string>
     <string name="whats_new">What\'s new</string>
     <string name="interface_and_interaction">Interface and interaction</string>
     <string name="interface_and_interaction_desc">Customize controls, navigation, and viewer bars</string>
@@ -127,14 +108,14 @@
     <string name="animate_taskbar_indicator">Animate indicator</string>
     <string name="animate_taskbar_indicator_desc">Animate the sliding capsule indicator when switching tabs</string>
     <string name="media_viewer">Media viewer</string>
-    <string name="ambient_glow">Ambient glow effect</string>
-    <string name="ambient_glow_desc">Display a dynamic colorful glow behind photos and videos instead of solid black</string>
+    <string name="video_player">Video player</string>
+    <string name="ambient_mode">Ambient Mode</string>
+    <string name="ambient_mode_desc">Display a soft color glow behind photos and a live real-time glow behind videos</string>
     <string name="video_seek_duration">Fast-forward &amp; rewind duration</string>
     <string name="seek_5_seconds">5 seconds</string>
     <string name="seek_10_seconds">10 seconds</string>
     <string name="seek_30_seconds">30 seconds</string>
     <string name="video_scrubber_shape">Video progress indicator shape</string>
-    <string name="video_scrubber_shape_desc">Customize the shape of the thumb indicator on the video progress bar</string>
     <string name="scrubber_shape_circle">Circle</string>
     <string name="scrubber_shape_star">Star</string>
     <string name="scrubber_shape_triangle">Triangle</string>
@@ -157,12 +138,10 @@
     <string name="download_languages_desc">Download community translations</string>
     <string name="downloaded_languages">Downloaded languages</string>
     <string name="built_in_languages">Languages</string>
-    <string name="languages">Languages</string>
     <string name="no_downloaded_languages">No downloaded languages yet</string>
     <string name="download_failed">Failed to download language</string>
     <string name="language_downloaded">Language downloaded successfully</string>
     <string name="language_deleted">Language deleted</string>
-    <string name="available_community_languages">Available community languages</string>
     <string name="install">Install</string>
     <string name="installed">Installed</string>
     <string name="retry">Retry</string>
@@ -171,9 +150,7 @@
 
     <!-- Onboarding / Welcome Flow -->
     <string name="gallery_brand" translatable="false">Gallery</string>
-    <string name="links_brand" translatable="false">Gallery</string>
     <string name="welcome_to_gallery">Welcome to\nGallery</string>
-    <string name="welcome_to_links">Welcome to\nGallery</string>
     <string name="welcome_desc">Enjoy fast, private photo and video browsing, album management, and media tools. Anytime, anywhere, across your devices.</string>
     <string name="get_started">Get started</string>
     <string name="onboarding_features_title">Fast &amp; fluid\nmedia viewer</string>
@@ -212,10 +189,6 @@
 
     <!-- Live Text OCR -->
     <string name="live_text">Live text</string>
-    <string name="scanning_text">Scanning text…</string>
-    <string name="no_text_found">No text found</string>
-    <string name="words_detected">%1$d words detected</string>
-    <string name="copy">Copy</string>
 
     <!-- Menu actions -->
     <string name="select_items">Select items</string>

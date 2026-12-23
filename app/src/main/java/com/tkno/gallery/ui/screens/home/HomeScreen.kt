@@ -12,16 +12,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -37,14 +34,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
@@ -59,35 +54,80 @@ import com.tkno.gallery.R
 import com.tkno.gallery.data.model.Album
 import com.tkno.gallery.data.model.MediaItem
 import com.tkno.gallery.data.repository.SettingsManager
-import com.tkno.gallery.ui.components.AutoAwesomeMosaicIcon
 import com.tkno.gallery.ui.components.CustomIcons
 import com.tkno.gallery.ui.components.GalleryDropdownMenu
-import com.tkno.gallery.ui.components.GalleryThumbnailIcon
-import com.tkno.gallery.ui.components.ImageIcon
-import com.tkno.gallery.ui.components.VideoTemplateIcon
 import com.tkno.gallery.ui.components.ClassicBottomBar
 import com.tkno.gallery.ui.components.FastScrollbar
 import com.tkno.gallery.ui.components.FloatingBottomBar
 import com.tkno.gallery.ui.components.MediaGridItem
-import androidx.compose.foundation.isSystemInDarkTheme
-import com.tkno.gallery.theme.DarkCapsuleSurface
-import com.tkno.gallery.theme.TaskbarActivePrimaryDark
-import com.tkno.gallery.theme.TaskbarActivePrimaryLight
-import com.tkno.gallery.theme.TaskbarInactiveVariantDark
-import com.tkno.gallery.theme.TaskbarInactiveVariantLight
-import com.tkno.gallery.theme.TaskbarIndicatorCapsuleDark
-import com.tkno.gallery.theme.TaskbarIndicatorCapsuleLight
 import com.tkno.gallery.util.FormatUtils
 import com.tkno.gallery.util.PrintUtils
-import com.tkno.gallery.ui.screens.menu.MenuScreen
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.lang.ref.WeakReference
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private class GroupedMediaCacheEntry(
+    val sourceRef: WeakReference<List<MediaItem>>,
+    val gridLevel: GalleryGridLevel,
+    val favoriteOnly: Boolean,
+    val albumId: String?,
+    val grouped: Map<String, List<MediaItem>>
+)
+
+/**
+ * Keeps grouped media maps alive across NavHost enter/pop transitions so returning from
+ * MediaPagerScreen does not synchronously re-group the entire gallery on frame 1 of the exit animation.
+ */
+private object HomeGridGroupingCache {
+    var allEntry: GroupedMediaCacheEntry? = null
+    var imagesEntry: GroupedMediaCacheEntry? = null
+    var videosEntry: GroupedMediaCacheEntry? = null
+    var albumEntry: GroupedMediaCacheEntry? = null
+
+    fun getOrCompute(
+        slot: String,
+        source: List<MediaItem>,
+        gridLevel: GalleryGridLevel,
+        favoriteOnly: Boolean,
+        albumId: String? = null,
+        compute: () -> Map<String, List<MediaItem>>
+    ): Map<String, List<MediaItem>> {
+        val current = when (slot) {
+            "all" -> allEntry
+            "images" -> imagesEntry
+            "videos" -> videosEntry
+            else -> albumEntry
+        }
+        if (current != null &&
+            current.sourceRef.get() === source &&
+            current.gridLevel == gridLevel &&
+            current.favoriteOnly == favoriteOnly &&
+            current.albumId == albumId
+        ) {
+            return current.grouped
+        }
+        val computed = compute()
+        val entry = GroupedMediaCacheEntry(
+            sourceRef = WeakReference(source),
+            gridLevel = gridLevel,
+            favoriteOnly = favoriteOnly,
+            albumId = albumId,
+            grouped = computed
+        )
+        when (slot) {
+            "all" -> allEntry = entry
+            "images" -> imagesEntry = entry
+            "videos" -> videosEntry = entry
+            else -> albumEntry = entry
+        }
+        return computed
+    }
+}
 
 @Stable
 enum class GalleryGridLevel(val columnCount: Int) {
@@ -278,20 +318,8 @@ fun HomeScreen(
         }
     }
 
-    val allGrouped = remember(filteredMediaItems, gridLevel) {
-        when (gridLevel) {
-            GalleryGridLevel.Large, GalleryGridLevel.Medium ->
-                filteredMediaItems.groupBy { FormatUtils.formatDateHeader(it.dateAddedSec) }
-            GalleryGridLevel.Month ->
-                filteredMediaItems.groupBy { FormatUtils.formatMonthHeader(it.dateAddedSec) }
-            GalleryGridLevel.Year ->
-                filteredMediaItems.groupBy { FormatUtils.formatYearHeader(it.dateAddedSec) }
-        }
-    }
-
-    val imagesGrouped = remember(filteredMediaItems, gridLevel) {
-        val items = filteredMediaItems.filter { !it.isVideo }
-        when (gridLevel) {
+    fun groupByLevel(items: List<MediaItem>, level: GalleryGridLevel): Map<String, List<MediaItem>> {
+        return when (level) {
             GalleryGridLevel.Large, GalleryGridLevel.Medium ->
                 items.groupBy { FormatUtils.formatDateHeader(it.dateAddedSec) }
             GalleryGridLevel.Month ->
@@ -301,36 +329,37 @@ fun HomeScreen(
         }
     }
 
-    val videosGrouped = remember(filteredMediaItems, gridLevel) {
-        val items = filteredMediaItems.filter { it.isVideo }
-        when (gridLevel) {
-            GalleryGridLevel.Large, GalleryGridLevel.Medium ->
-                items.groupBy { FormatUtils.formatDateHeader(it.dateAddedSec) }
-            GalleryGridLevel.Month ->
-                items.groupBy { FormatUtils.formatMonthHeader(it.dateAddedSec) }
-            GalleryGridLevel.Year ->
-                items.groupBy { FormatUtils.formatYearHeader(it.dateAddedSec) }
+    // Lazily compute & cache only the active tab's grouped map to eliminate main-thread stalls on Back navigation
+    val allGrouped = remember(effectiveMediaItems, isFavoriteFilterActive, gridLevel, currentTab) {
+        if (currentTab != Tab.Media) emptyMap()
+        else HomeGridGroupingCache.getOrCompute("all", effectiveMediaItems, gridLevel, isFavoriteFilterActive) {
+            groupByLevel(filteredMediaItems, gridLevel)
         }
     }
 
-    val albumMedia = remember(selectedAlbum, filteredMediaItems) {
+    val imagesGrouped = remember(effectiveMediaItems, isFavoriteFilterActive, gridLevel, currentTab) {
+        if (currentTab != Tab.Images) emptyMap()
+        else HomeGridGroupingCache.getOrCompute("images", effectiveMediaItems, gridLevel, isFavoriteFilterActive) {
+            groupByLevel(filteredMediaItems.filter { !it.isVideo }, gridLevel)
+        }
+    }
+
+    val videosGrouped = remember(effectiveMediaItems, isFavoriteFilterActive, gridLevel, currentTab) {
+        if (currentTab != Tab.Videos) emptyMap()
+        else HomeGridGroupingCache.getOrCompute("videos", effectiveMediaItems, gridLevel, isFavoriteFilterActive) {
+            groupByLevel(filteredMediaItems.filter { it.isVideo }, gridLevel)
+        }
+    }
+
+    val albumGrouped = remember(selectedAlbum, effectiveMediaItems, isFavoriteFilterActive, gridLevel, currentTab) {
         val album = selectedAlbum
-        if (album != null) {
-            filteredMediaItems.filter {
+        if (currentTab != Tab.Console || album == null) emptyMap()
+        else HomeGridGroupingCache.getOrCompute("album", effectiveMediaItems, gridLevel, isFavoriteFilterActive, album.id) {
+            val items = filteredMediaItems.filter {
                 val key = if (it.bucketId.isNotBlank()) "${it.volumeName}_${it.bucketId}" else it.albumName
                 key == album.id || it.bucketId == album.id || (album.id.isBlank() && it.albumName == album.name)
             }
-        } else emptyList()
-    }
-
-    val albumGrouped = remember(albumMedia, gridLevel) {
-        when (gridLevel) {
-            GalleryGridLevel.Large, GalleryGridLevel.Medium ->
-                albumMedia.groupBy { FormatUtils.formatDateHeader(it.dateAddedSec) }
-            GalleryGridLevel.Month ->
-                albumMedia.groupBy { FormatUtils.formatMonthHeader(it.dateAddedSec) }
-            GalleryGridLevel.Year ->
-                albumMedia.groupBy { FormatUtils.formatYearHeader(it.dateAddedSec) }
+            groupByLevel(items, gridLevel)
         }
     }
 
@@ -767,7 +796,7 @@ fun HomeScreen(
                                     Tab.Media -> filteredMediaItems
                                     Tab.Videos -> filteredMediaItems.filter { it.isVideo }
                                     Tab.Images -> filteredMediaItems.filter { !it.isVideo }
-                                    Tab.Console -> if (selectedAlbum != null) albumMedia else emptyList()
+                                    Tab.Console -> if (selectedAlbum != null) albumGrouped.values.flatten() else emptyList()
                                 }
                                 val isAllSelected = selectedItemIds.size == currentItems.size && currentItems.isNotEmpty()
                                 val selectedMedia = remember(selectedItemIds, filteredMediaItems) {

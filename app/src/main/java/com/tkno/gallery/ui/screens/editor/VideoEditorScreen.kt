@@ -14,7 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -55,7 +54,6 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import com.tkno.gallery.R
 import com.tkno.gallery.data.model.MediaItem
@@ -97,6 +95,7 @@ fun VideoEditorScreen(
     var isVideoBuffering by remember { mutableStateOf(true) }
     var videoLoadError by remember { mutableStateOf<String?>(null) }
     var retryTrigger by remember { mutableIntStateOf(0) }
+    var triedFileFallback by remember(mediaItem.uri, retryTrigger) { mutableStateOf(false) }
 
     // Hardened ExoPlayer initialization
     val player = remember(context, mediaItem.uri, retryTrigger) {
@@ -241,13 +240,14 @@ fun VideoEditorScreen(
             }
 
             override fun onPlayerError(error: PlaybackException) {
-                // If URI failed, attempt fallback to file path
-                if (mediaItem.path.isNotBlank()) {
+                // If URI failed, attempt fallback to file path at most once to avoid infinite retry loops
+                if (!triedFileFallback && mediaItem.path.isNotBlank()) {
                     try {
                         val file = File(mediaItem.path)
                         if (file.exists() && file.canRead()) {
                             val fileUri = Uri.fromFile(file)
                             if (fileUri != mediaItem.uri) {
+                                triedFileFallback = true
                                 player.setMediaItem(ExoMediaItem.fromUri(fileUri))
                                 player.prepare()
                                 return
@@ -257,7 +257,7 @@ fun VideoEditorScreen(
                 }
                 isVideoLoading = false
                 isVideoBuffering = false
-                videoLoadError = error.message ?: "Failed to load video"
+                videoLoadError = VideoEngineManager.describePlaybackError(error)
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -362,7 +362,7 @@ fun VideoEditorScreen(
                 )
             } else {
                 // Cropped video: display only cropped region enlarged to fit canvas
-                val crop = cropRectNormalized!!
+                val crop = cropRectNormalized
                 val cropNormW = (crop.right - crop.left).coerceIn(0.01f, 1f)
                 val cropNormH = (crop.bottom - crop.top).coerceIn(0.01f, 1f)
                 val cropCenterX = (crop.left + crop.right) / 2f

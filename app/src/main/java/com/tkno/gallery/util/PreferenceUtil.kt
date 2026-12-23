@@ -7,13 +7,13 @@ import android.net.NetworkCapabilities
 
 const val STABLE = 0
 const val PRE_RELEASE = 1
-const val AUTO_UPDATE = "auto_update_enabled"
-const val UPDATE_CHANNEL = "update_channel"
-const val APP_UPDATE_DIRECTORY = "app_update_directory"
-const val APP_UPDATE_DIRECTORY_URI = "app_update_directory_uri"
-const val UPDATE_BELL = "update_bell_enabled"
-const val APP_UPDATE_LAST_CHECK_TIME = "app_last_update_check_time"
-const val APP_UPDATE_INTERVAL_TWO_DAYS = 2 * 86_400_000L
+private const val AUTO_UPDATE = "auto_update_enabled"
+private const val UPDATE_CHANNEL = "update_channel"
+private const val APP_UPDATE_DIRECTORY = "app_update_directory"
+private const val APP_UPDATE_DIRECTORY_URI = "app_update_directory_uri"
+private const val UPDATE_BELL = "update_bell_enabled"
+private const val APP_UPDATE_LAST_CHECK_TIME = "app_last_update_check_time"
+private const val APP_UPDATE_INTERVAL_TWO_DAYS = 2 * 86_400_000L
 
 object PreferenceUtil {
     private var prefs: SharedPreferences? = null

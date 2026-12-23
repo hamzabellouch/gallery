@@ -15,12 +15,9 @@ object FormatUtils {
     @Volatile
     private var cachedZoneId: ZoneId = ZoneId.systemDefault()
 
-    fun getZoneId(): ZoneId = cachedZoneId
-
     private val headerDateFormatter = DateTimeFormatter.ofPattern("MMMM d, y", Locale.getDefault())
     private val monthHeaderFormatter = DateTimeFormatter.ofPattern("MMMM yyyy", Locale.getDefault())
     private val yearHeaderFormatter = DateTimeFormatter.ofPattern("yyyy", Locale.getDefault())
-    private val monthYearFormatter = DateTimeFormatter.ofPattern("MMM yyyy", Locale.getDefault())
     private val headerDateFormat = SimpleDateFormat("MMMM d, y", Locale.getDefault())
     private val shortDateFormat = SimpleDateFormat("MMM d, y · HH:mm", Locale.getDefault())
     
@@ -33,7 +30,6 @@ object FormatUtils {
     private val dateMonthHeaderCache = ConcurrentHashMap<Long, String>(128)
     private val dateYearHeaderCache = ConcurrentHashMap<Long, String>(128)
     private val dateShortCache = ConcurrentHashMap<Long, String>(128)
-    private val dateMonthYearCache = ConcurrentHashMap<Long, String>(128)
 
     fun formatFileSize(bytes: Long): String {
         if (bytes <= 0) return "0 B"
@@ -128,20 +124,6 @@ object FormatUtils {
             }
         } catch (e: Exception) {
             "Unknown Date"
-        }
-    }
-
-    fun formatMonthYear(timestampSec: Long): String {
-        if (timestampSec == 0L) return ""
-        val clampedSec = timestampSec.coerceIn(MIN_YEAR_1_SEC, MAX_YEAR_1_BILLION_SEC)
-        return try {
-            val localDate = Instant.ofEpochSecond(clampedSec).atZone(cachedZoneId).toLocalDate()
-            val monthKey = localDate.year * 100L + localDate.monthValue
-            dateMonthYearCache.getOrPut(monthKey) {
-                localDate.format(monthYearFormatter)
-            }
-        } catch (e: Exception) {
-            ""
         }
     }
 }

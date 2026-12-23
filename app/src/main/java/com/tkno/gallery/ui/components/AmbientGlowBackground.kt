@@ -2,6 +2,7 @@ package com.tkno.gallery.ui.components
 
 import android.graphics.Bitmap
 import android.net.Uri
+import android.util.LruCache
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -37,16 +38,16 @@ import com.tkno.gallery.data.repository.SettingsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+// Tiny in-memory cache of softened 64x64 ambient bitmaps (~16KB each, max 256KB total)
+// so incoming video/photo pages show their exact matching glow on frame 0 without fading from black.
+private val softenedAmbientCache = LruCache<String, Bitmap>(16)
+
 /**
- * Ambient Glow Background:
+ * Ambient Glow Background (Photos & seamless video swipe/loading backdrop):
  * Produces a soft, vibrant ambient glow backdrop matching the colors of the media item,
  * smoothly fading to dark edges (similar to YouTube's Ambient Mode).
  *
- * Uses:
- * 1. Pre-blurred downsampled bitmap buffer computed on Dispatchers.IO (no GPU RenderEffect needed,
- *    preventing any unblurred-frame flash when SurfaceView/PlayerView attaches or detaches).
- * 2. Crossfade state persistence (preserves previous glow until new video/photo frame is fully ready).
- * 3. Smooth bilinear/bicubic upscaling with vertical dark-edge gradient vignette.
+ * During active video playback, LiveAmbientVideoView handles the 100% live GPU glow.
  */
 @Composable
 fun AmbientGlowBackground(
@@ -56,8 +57,8 @@ fun AmbientGlowBackground(
     enabled: Boolean? = null
 ) {
     val context = LocalContext.current
-    val ambientGlowSetting by SettingsManager.ambientGlow.collectAsState()
-    val isGlowEnabled = enabled ?: ambientGlowSetting
+    val ambientModeSetting by SettingsManager.ambientMode.collectAsState()
+    val isGlowEnabled = enabled ?: ambientModeSetting
 
     if (!isGlowEnabled) {
         Box(
@@ -68,11 +69,20 @@ fun AmbientGlowBackground(
         return
     }
 
-    var currentBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val cacheKey = mediaUri.toString()
+    var currentBitmap by remember(cacheKey) {
+        mutableStateOf<Bitmap?>(softenedAmbientCache.get(cacheKey)?.takeUnless { it.isRecycled })
+    }
 
-    LaunchedEffect(mediaUri) {
+    LaunchedEffect(cacheKey) {
+        if (currentBitmap != null) return@LaunchedEffect
         withContext(Dispatchers.IO) {
             try {
+                val cached = softenedAmbientCache.get(cacheKey)?.takeUnless { it.isRecycled }
+                if (cached != null) {
+                    withContext(Dispatchers.Main) { currentBitmap = cached }
+                    return@withContext
+                }
                 val loader = SingletonImageLoader.get(context)
                 val request = ImageRequest.Builder(context)
                     .data(mediaUri)
@@ -90,6 +100,7 @@ fun AmbientGlowBackground(
                         else -> img.toBitmap()
                     }
                     val softened = softenBitmap(rawBitmap)
+                    softenedAmbientCache.put(cacheKey, softened)
                     withContext(Dispatchers.Main) {
                         currentBitmap = softened
                     }
@@ -100,7 +111,7 @@ fun AmbientGlowBackground(
         }
     }
 
-    val glowAlpha by animateFloatAsState(
+    val staticGlowAlpha by animateFloatAsState(
         targetValue = if (currentBitmap != null) alpha else 0f,
         animationSpec = tween(durationMillis = 350),
         label = "ambientGlowFadeIn"
@@ -112,8 +123,8 @@ fun AmbientGlowBackground(
             .clipToBounds()
             .background(Color.Black)
     ) {
-        // Blurred backdrop image matching current photo/video colors.
-        // Pre-blurred on CPU at tiny resolution so GPU RenderEffect never drops during video switches.
+        // Static blurred backdrop image matching current photo colors.
+        // Pre-blurred on CPU at tiny resolution so GPU RenderEffect never drops during swipes.
         Crossfade(
             targetState = currentBitmap,
             animationSpec = tween(durationMillis = 300),
@@ -128,7 +139,7 @@ fun AmbientGlowBackground(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
-                            this.alpha = glowAlpha
+                            this.alpha = staticGlowAlpha
                             scaleX = 1.20f
                             scaleY = 1.20f
                         }
@@ -156,7 +167,6 @@ fun AmbientGlowBackground(
 /**
  * Pre-softens and blurs a bitmap by downscaling to 32x32, applying a fast 3-pass separable box blur
  * (approximating a large Gaussian blur), and upscaling to 64x64 with bilinear filtering.
- * Because the resulting bitmap is already a pure ambient gradient, no GPU RenderEffect is needed.
  */
 private fun softenBitmap(src: Bitmap): Bitmap {
     val size = 32

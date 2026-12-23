@@ -1,16 +1,15 @@
 package com.tkno.gallery.ui.screens.viewer
 
 import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.os.Build
 import android.provider.MediaStore
-import android.util.Rational
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -19,15 +18,12 @@ import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -54,7 +50,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
@@ -68,6 +63,9 @@ import androidx.print.PrintHelper
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
+import coil3.request.bitmapConfig
+import coil3.request.crossfade
+import coil3.size.Precision
 import com.tkno.gallery.R
 import com.tkno.gallery.util.PrintUtils
 import com.tkno.gallery.data.model.MediaItem
@@ -79,14 +77,13 @@ import com.tkno.gallery.ui.components.WaterRippleOverlay
 import com.tkno.gallery.ui.screens.player.VideoPlayerScreen
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import com.tkno.gallery.theme.DarkCapsuleSurface
-import com.tkno.gallery.theme.TaskbarActivePrimaryDark
 import com.tkno.gallery.util.ExifData
 import com.tkno.gallery.util.ExifUtils
-import com.tkno.gallery.util.FormatUtils
 import com.tkno.gallery.util.MediaMetadataUtils
 import com.tkno.gallery.util.GoogleLensUtils
+import androidx.media3.exoplayer.ExoPlayer
 import com.tkno.gallery.util.PipUtils
+import com.tkno.gallery.util.VideoEngineManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -138,9 +135,28 @@ fun MediaPagerScreen(
         return
     }
 
-    // Intercept system back button / gesture to consistently execute onBackClick
+    var isExiting by remember { mutableStateOf(false) }
+
+    val isViewerSettled by remember(sharedTransitionScope, animatedVisibilityScope) {
+        derivedStateOf {
+            if (isExiting) return@derivedStateOf false
+            val transitionDone = animatedVisibilityScope == null ||
+                (animatedVisibilityScope.transition.currentState == EnterExitState.Visible &&
+                    animatedVisibilityScope.transition.targetState == EnterExitState.Visible)
+            transitionDone && sharedTransitionScope?.isTransitionActive != true
+        }
+    }
+
+    val currentOnBackClick by rememberUpdatedState(onBackClick)
+    // Intercept system back button / gesture so SurfaceView detaches before the exit zoom starts
+    val onBackHandler: () -> Unit = {
+        if (!isExiting) {
+            isExiting = true
+            currentOnBackClick()
+        }
+    }
     BackHandler {
-        onBackClick()
+        onBackHandler()
     }
 
     val startIndex = initialIndex.coerceIn(0, (mediaItems.size - 1).coerceAtLeast(0))
@@ -167,6 +183,7 @@ fun MediaPagerScreen(
 
     val prefs = remember(context) { context.getSharedPreferences("gallery_prefs", Context.MODE_PRIVATE) }
     val useClassicViewerBar by SettingsManager.classicViewerBar.collectAsState()
+    val ambientModeEnabled by SettingsManager.ambientMode.collectAsState()
 
     var pendingDeleteItem by remember { mutableStateOf<MediaItem?>(null) }
 
@@ -191,15 +208,11 @@ fun MediaPagerScreen(
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     var isInPipMode by remember {
-        mutableStateOf(
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                activity?.isInPictureInPictureMode == true
-            } else false
-        )
+        mutableStateOf(activity?.isInPictureInPictureMode == true)
     }
 
     DisposableEffect(activity) {
-        if (activity != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (activity != null) {
             val listener = Consumer<PictureInPictureModeChangedInfo> { info ->
                 isInPipMode = info.isInPictureInPictureMode
             }
@@ -216,17 +229,30 @@ fun MediaPagerScreen(
     }
 
     val coroutineScope = rememberCoroutineScope()
-    var showBars by remember { mutableStateOf(true) }
+    var showBars by remember { mutableStateOf(false) }
+    var isInitialRevealPending by remember { mutableStateOf(true) }
+
+    // Reveal floating capsules once the enter zoom settles so insets/bars don't jank the transition
+    LaunchedEffect(Unit) {
+        snapshotFlow { isViewerSettled }.collect { settled ->
+            if (settled) {
+                if (isInitialRevealPending && !isInPipMode) {
+                    showBars = true
+                }
+                isInitialRevealPending = false
+            }
+        }
+    }
 
     val window = activity?.window
     val insetsController = remember(window) {
         window?.let { WindowCompat.getInsetsController(it, it.decorView) }
     }
 
-    DisposableEffect(showBars, insetsController, isInPipMode) {
+    DisposableEffect(showBars, insetsController, isInPipMode, isInitialRevealPending) {
         insetsController?.let { controller ->
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (showBars && !isInPipMode) {
+            if ((showBars || isInitialRevealPending) && !isInPipMode) {
                 controller.show(WindowInsetsCompat.Type.statusBars())
             } else {
                 controller.hide(WindowInsetsCompat.Type.statusBars())
@@ -242,6 +268,7 @@ fun MediaPagerScreen(
     var showMoreMenu by remember { mutableStateOf(false) }
     var exifData by remember { mutableStateOf<ExifData?>(null) }
     var isZoomedIn by remember { mutableStateOf(false) }
+    var isVideoScrubbing by remember { mutableStateOf(false) }
     var resetZoomTrigger by remember { mutableIntStateOf(0) }
     var captureFrameTrigger by remember { mutableIntStateOf(0) }
     var isVideoLooping by remember { mutableStateOf(true) }
@@ -250,6 +277,58 @@ fun MediaPagerScreen(
     val currentItem = mediaItems.getOrNull(pagerState.currentPage)
         ?: mediaItems.getOrNull(startIndex)
         ?: mediaItems.lastOrNull()
+
+    // Lazily managed single ExoPlayer reused across video pages to prevent MediaCodec exhaustion on swipes
+    val videoPlayerHolder = remember(context) {
+        object {
+            var player: ExoPlayer? = null
+            fun getOrCreate(): ExoPlayer =
+                player ?: VideoEngineManager.createHardenedPlayer(context).also { player = it }
+
+            fun pauseIfCreated() {
+                player?.let {
+                    it.playWhenReady = false
+                    it.pause()
+                }
+            }
+
+            fun stopIfCreated() {
+                player?.let {
+                    it.playWhenReady = false
+                    it.stop()
+                    it.clearMediaItems()
+                }
+            }
+
+            fun release() {
+                player?.let {
+                    it.stop()
+                    it.clearMediaItems()
+                    it.release()
+                }
+                player = null
+            }
+        }
+    }
+
+    DisposableEffect(videoPlayerHolder) {
+        onDispose {
+            videoPlayerHolder.release()
+        }
+    }
+
+    LaunchedEffect(currentItem?.isVideo) {
+        if (currentItem?.isVideo != true) {
+            isVideoScrubbing = false
+            videoPlayerHolder.stopIfCreated()
+        }
+    }
+
+    LaunchedEffect(isViewerSettled) {
+        if (!isViewerSettled) {
+            videoPlayerHolder.pauseIfCreated()
+        }
+    }
 
     LaunchedEffect(isInPipMode) {
         showMoreMenu = false
@@ -261,8 +340,8 @@ fun MediaPagerScreen(
         }
     }
 
-    LaunchedEffect(showBars, currentItem?.isVideo, showMoreMenu, showExifSheet, showWallpaperSheet) {
-        if (showBars && currentItem?.isVideo == true && !showMoreMenu && !showExifSheet && !showWallpaperSheet) {
+    LaunchedEffect(showBars, currentItem?.isVideo, showMoreMenu, showExifSheet, showWallpaperSheet, isVideoScrubbing) {
+        if (showBars && currentItem?.isVideo == true && !showMoreMenu && !showExifSheet && !showWallpaperSheet && !isVideoScrubbing) {
             delay(3500L)
             showBars = false
         }
@@ -331,6 +410,7 @@ fun MediaPagerScreen(
 
     LaunchedEffect(pagerState.currentPage) {
         isZoomedIn = false
+        isVideoScrubbing = false
     }
 
     Box(
@@ -340,7 +420,7 @@ fun MediaPagerScreen(
     ) {
         HorizontalPager(
             state = pagerState,
-            userScrollEnabled = !isZoomedIn,
+            userScrollEnabled = !isZoomedIn && !isVideoScrubbing,
             beyondViewportPageCount = 1,
             modifier = Modifier.fillMaxSize(),
             pageSpacing = 16.dp,
@@ -352,16 +432,16 @@ fun MediaPagerScreen(
             var contentModifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-            val isInitialPage = (page == startIndex)
-            if (isInitialPage && sharedTransitionScope != null && animatedVisibilityScope != null && item.id > 0L) {
+            val isSharedPage = (page == pagerState.currentPage)
+            if (isSharedPage && sharedTransitionScope != null && animatedVisibilityScope != null && item.id > 0L) {
                 with(sharedTransitionScope) {
                     contentModifier = contentModifier.sharedElement(
                         sharedContentState = rememberSharedContentState(key = "media_${item.id}"),
                         animatedVisibilityScope = animatedVisibilityScope,
                         boundsTransform = { _, _ ->
                             spring(
-                                dampingRatio = 0.82f,
-                                stiffness = 380f
+                                dampingRatio = 0.88f,
+                                stiffness = 500f
                             )
                         }
                     )
@@ -373,33 +453,49 @@ fun MediaPagerScreen(
                     .fillMaxSize()
                     .clipToBounds()
             ) {
-                // Ambient Glow Background reflecting the photo/video colors
+                // Photos keep the exact same static AmbientGlowBackground mechanism;
+                // Video pages also show the matching static thumbnail glow during swipes/loading so
+                // there is zero black flash before LiveAmbientVideoView smoothly fades in on top.
                 AmbientGlowBackground(
                     mediaUri = item.uri,
-                    modifier = Modifier.fillMaxSize()
+                    modifier = Modifier.fillMaxSize(),
+                    enabled = ambientModeEnabled
                 )
 
                 if (item.isVideo) {
-                    Box(modifier = contentModifier) {
-                        // Continuous video thumbnail placeholder during swiping and before first frame is rendered
+                    Box(
+                        modifier = contentModifier
+                    ) {
+                        // Continuous video thumbnail placeholder matching grid cache config for instant zero-decode zoom
                         AsyncImage(
-                            model = ImageRequest.Builder(context)
-                                .data(item.uri)
-                                .memoryCachePolicy(CachePolicy.ENABLED)
-                                .diskCachePolicy(CachePolicy.ENABLED)
-                                .build(),
+                            model = remember(item.uri) {
+                                ImageRequest.Builder(context)
+                                    .data(item.uri)
+                                    .size(384)
+                                    .precision(Precision.INEXACT)
+                                    .bitmapConfig(Bitmap.Config.HARDWARE)
+                                    .crossfade(false)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                    .build()
+                            },
                             contentDescription = item.name,
                             contentScale = ContentScale.Fit,
                             modifier = Modifier.fillMaxSize()
                         )
 
-                        if (isCurrentPage) {
+                        // Defer ExoPlayer/SurfaceView/MediaCodec creation until the shared-element zoom settles,
+                        // and detach immediately on exit so SurfaceView never fights animated bounds.
+                        if (isCurrentPage && isViewerSettled) {
                             VideoPlayerScreen(
                                 videoUri = item.uri,
                                 videoTitle = item.name,
-                                onBackClick = onBackClick,
+                                onBackClick = onBackHandler,
                                 showControls = showBars,
-                                onTap = { showBars = !showBars },
+                                onTap = {
+                                    isInitialRevealPending = false
+                                    showBars = !showBars
+                                },
                                 onSwipeUp = { showExifSheet = true },
                                 onNextClick = if (page < mediaItems.size - 1) {
                                     {
@@ -416,7 +512,11 @@ fun MediaPagerScreen(
                                     }
                                 } else null,
                                 captureFrameTrigger = captureFrameTrigger,
-                                isLooping = isVideoLooping
+                                isLooping = isVideoLooping,
+                                sharedPlayer = videoPlayerHolder.getOrCreate(),
+                                onScrubbingChanged = { scrubbing ->
+                                    isVideoScrubbing = scrubbing
+                                }
                             )
                         }
                     }
@@ -424,9 +524,15 @@ fun MediaPagerScreen(
                     TilingImageView(
                         imageUri = item.uri,
                         mimeType = item.mimeType,
+                        fileName = item.name,
+                        isCurrentPage = isCurrentPage,
+                        showControls = showBars,
                         modifier = contentModifier,
                         resetZoomTrigger = resetZoomTrigger,
-                        onTap = { showBars = !showBars },
+                        onTap = {
+                            isInitialRevealPending = false
+                            showBars = !showBars
+                        },
                         onSwipeUp = { showExifSheet = true },
                         onZoomStateChanged = { zoomed ->
                             if (isCurrentPage) {
@@ -464,7 +570,7 @@ fun MediaPagerScreen(
                         modifier = Modifier.size(44.dp)
                     ) {
                         IconButton(
-                            onClick = onBackClick,
+                            onClick = onBackHandler,
                             modifier = Modifier.fillMaxSize()
                         ) {
                             Icon(
@@ -696,7 +802,7 @@ fun MediaPagerScreen(
                                 isRippleAnimating = true
                                 coroutineScope.launch {
                                     delay(320L)
-                                    GoogleLensUtils.launchLens(context, currentItem.uri)
+                                    GoogleLensUtils.launchLens(context, currentItem.uri, currentItem.mimeType)
                                     delay(400L)
                                     isRippleAnimating = false
                                 }
@@ -769,22 +875,20 @@ fun MediaPagerScreen(
                 }
 
                 // Picture in Picture (Pop-up) Button
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    IconButton(
-                        onClick = {
-                            showMoreMenu = false
-                            showBars = false
-                            PipUtils.enterPip(context, true, currentItem.width, currentItem.height)
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = CustomIcons.PictureInPicture,
-                            contentDescription = "Picture in Picture",
-                            tint = barContentColor,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
+                IconButton(
+                    onClick = {
+                        showMoreMenu = false
+                        showBars = false
+                        PipUtils.enterPip(context, true, currentItem.width, currentItem.height)
+                    },
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = CustomIcons.PictureInPicture,
+                        contentDescription = "Picture in Picture",
+                        tint = barContentColor,
+                        modifier = Modifier.size(22.dp)
+                    )
                 }
             }
 

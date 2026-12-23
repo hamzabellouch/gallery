@@ -48,10 +48,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.tkno.gallery.R
-import com.tkno.gallery.ui.component.DismissButton
-import com.tkno.gallery.ui.component.MarkdownBlock
-import com.tkno.gallery.ui.component.parseInlineStyles
-import com.tkno.gallery.ui.component.parseMarkdown
+import com.tkno.gallery.ui.components.DismissButton
+import com.tkno.gallery.ui.components.MarkdownBlock
+import com.tkno.gallery.ui.components.parseInlineStyles
+import com.tkno.gallery.ui.components.parseMarkdown
 import com.tkno.gallery.util.FileUtil
 import com.tkno.gallery.util.PreferenceUtil
 import com.tkno.gallery.util.UpdateUtil

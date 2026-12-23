@@ -1,8 +1,5 @@
-package com.tkno.gallery.ui.component
+package com.tkno.gallery.ui.components
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -13,9 +10,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
-import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.FloatingActionButtonDefaults
-import androidx.compose.material3.FloatingActionButtonElevation
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -51,100 +45,6 @@ fun flatButtonElevation(
     hoveredElevation = hoveredElevation,
     disabledElevation = disabledElevation,
 )
-
-/**
- * Flat FloatingActionButton elevation (0.dp) with no drop shadow.
- */
-@Composable
-fun flatFloatingActionButtonElevation(
-    defaultElevation: Dp = 0.dp,
-    pressedElevation: Dp = 0.dp,
-    hoveredElevation: Dp = 0.dp,
-    focusedElevation: Dp = 0.dp,
-): FloatingActionButtonElevation = FloatingActionButtonDefaults.elevation(
-    defaultElevation = defaultElevation,
-    pressedElevation = pressedElevation,
-    hoveredElevation = hoveredElevation,
-    focusedElevation = focusedElevation,
-)
-
-/**
- * Reusable primary/action button with 20.dp rounded corners and 0.dp flat elevation.
- */
-@Composable
-fun AppButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    shape: Shape = AppButtonShape,
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
-    elevation: ButtonElevation = flatButtonElevation(),
-    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
-    content: @Composable RowScope.() -> Unit,
-) {
-    Button(
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        shape = shape,
-        colors = colors,
-        elevation = elevation,
-        contentPadding = contentPadding,
-        content = content,
-    )
-}
-
-/**
- * Reusable outlined/secondary/cancel button with 20.dp rounded corners and 0.dp flat elevation.
- */
-@Composable
-fun AppOutlinedButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    shape: Shape = AppButtonShape,
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
-    elevation: ButtonElevation = flatButtonElevation(),
-    border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
-    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
-    content: @Composable RowScope.() -> Unit,
-) {
-    OutlinedButton(
-        onClick = onClick,
-        modifier = modifier,
-        enabled = enabled,
-        shape = shape,
-        colors = colors,
-        elevation = elevation,
-        border = border,
-        contentPadding = contentPadding,
-        content = content,
-    )
-}
-
-/**
- * Reusable FloatingActionButton matching the 20.dp squircle and 0.dp elevation template.
- */
-@Composable
-fun AppFloatingActionButton(
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    shape: Shape = AppButtonShape,
-    containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
-    contentColor: Color = MaterialTheme.colorScheme.onPrimaryContainer,
-    elevation: FloatingActionButtonElevation = flatFloatingActionButtonElevation(),
-    content: @Composable () -> Unit,
-) {
-    FloatingActionButton(
-        onClick = onClick,
-        modifier = modifier,
-        shape = shape,
-        containerColor = containerColor,
-        contentColor = contentColor,
-        elevation = elevation,
-        content = content,
-    )
-}
 
 @Composable
 fun OutlinedButtonWithIcon(

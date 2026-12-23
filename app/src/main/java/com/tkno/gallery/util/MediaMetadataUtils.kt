@@ -204,13 +204,11 @@ object MediaMetadataUtils {
                 }
             }
 
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                val fpsStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
-                if (!fpsStr.isNullOrEmpty()) {
-                    val fpsF = fpsStr.toFloatOrNull()
-                    if (fpsF != null && fpsF > 0) {
-                        fpsVal = "${fpsF.toInt()} FPS"
-                    }
+            val fpsStr = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_CAPTURE_FRAMERATE)
+            if (!fpsStr.isNullOrEmpty()) {
+                val fpsF = fpsStr.toFloatOrNull()
+                if (fpsF != null && fpsF > 0) {
+                    fpsVal = "${fpsF.toInt()} FPS"
                 }
             }
 

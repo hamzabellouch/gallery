@@ -25,20 +25,18 @@ object UpdateNotificationHelper {
     const val EXTRA_TRIGGER_UPDATE = "trigger_update"
 
     fun createNotificationChannel(context: Context) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val name = context.getString(R.string.update_notification_channel_name)
-            val descriptionText = context.getString(R.string.update_notification_channel_desc)
-            val channel = NotificationChannel(
-                CHANNEL_ID,
-                name,
-                NotificationManager.IMPORTANCE_DEFAULT,
-            ).apply {
-                description = descriptionText
-            }
-            val notificationManager =
-                context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-            notificationManager?.createNotificationChannel(channel)
+        val name = context.getString(R.string.update_notification_channel_name)
+        val descriptionText = context.getString(R.string.update_notification_channel_desc)
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            name,
+            NotificationManager.IMPORTANCE_DEFAULT,
+        ).apply {
+            description = descriptionText
         }
+        val notificationManager =
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        notificationManager?.createNotificationChannel(channel)
     }
 
     private fun hasNotificationPermission(context: Context): Boolean {

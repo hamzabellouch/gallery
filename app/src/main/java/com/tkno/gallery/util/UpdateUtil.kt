@@ -75,7 +75,7 @@ object UpdateUtil {
                     if (!response.isSuccessful) {
                         throw IOException("Unexpected HTTP ${response.code}")
                     }
-                    val bodyStr = response.body?.string() ?: throw IOException("Empty body")
+                    val bodyStr = response.body.string()
                     val rel = jsonFormat.decodeFromString<Release>(bodyStr)
                     if (rel.draft != true && rel.preRelease != true) {
                         return rel
@@ -93,7 +93,7 @@ object UpdateUtil {
             if (!response.isSuccessful) {
                 throw IOException("Failed to fetch releases: HTTP ${response.code}")
             }
-            val bodyStr = response.body?.string() ?: throw IOException("Empty response body")
+            val bodyStr = response.body.string()
             val releaseList = jsonFormat.decodeFromString<List<Release>>(bodyStr)
             releaseList
                 .filter { rel ->
@@ -261,19 +261,17 @@ object UpdateUtil {
         file: File = findLatestDownloadedApk(context) ?: context.getLatestApk(),
     ) =
         context.run {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                if (!packageManager.canRequestPackageInstalls()) {
-                    runCatching {
-                        val intent = Intent(
-                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                            Uri.parse("package:$packageName"),
-                        ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
-                        startActivity(intent)
-                    }
-                    return@run Result.failure(
-                        SecurityException("Permission to install unknown apps required")
-                    )
+            if (!packageManager.canRequestPackageInstalls()) {
+                runCatching {
+                    val intent = Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:$packageName"),
+                    ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                    startActivity(intent)
                 }
+                return@run Result.failure(
+                    SecurityException("Permission to install unknown apps required")
+                )
             }
             installLatestApk(context = this, file = file)
         }
@@ -402,7 +400,7 @@ object UpdateUtil {
                     if (!response.isSuccessful) {
                         throw IOException("Download failed with HTTP ${response.code}")
                     }
-                    val body = response.body ?: throw IOException("Empty response body")
+                    val body = response.body
                     body.use {
                         emitAll(
                             it.downloadFileWithProgress(actualSaveFile) { finishedFile ->

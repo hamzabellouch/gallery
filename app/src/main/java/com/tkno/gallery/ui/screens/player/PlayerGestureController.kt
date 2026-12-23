@@ -2,6 +2,7 @@ package com.tkno.gallery.ui.screens.player
 
 import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.media.AudioManager
 import android.provider.Settings
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -15,6 +16,15 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private fun Context.findActivity(): Activity? {
+    var ctx = this
+    while (ctx is ContextWrapper) {
+        if (ctx is Activity) return ctx
+        ctx = ctx.baseContext
+    }
+    return null
+}
 
 @Composable
 fun PlayerGestureController(
@@ -31,7 +41,7 @@ fun PlayerGestureController(
 ) {
     val context = LocalContext.current
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
-    val activity = remember { context as? Activity }
+    val activity = remember(context) { context.findActivity() }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
 
     Box(
@@ -49,7 +59,7 @@ fun PlayerGestureController(
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(activity) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val startX = down.position.x

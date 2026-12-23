@@ -15,11 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.core.os.ConfigurationCompat
-import androidx.core.text.TextUtilsCompat
 import androidx.navigation.compose.rememberNavController
-import com.tkno.gallery.data.model.Album
-import com.tkno.gallery.data.model.MediaItem
 import com.tkno.gallery.data.repository.FavoritesManager
 import com.tkno.gallery.data.repository.MediaStoreRepository
 import com.tkno.gallery.theme.GalleryTheme
@@ -27,7 +23,6 @@ import com.tkno.gallery.ui.components.PermissionHandler
 import com.tkno.gallery.ui.navigation.NavGraph
 import com.tkno.gallery.util.LanguageManager
 import kotlinx.coroutines.flow.MutableStateFlow
-import java.util.Locale
 
 class MainActivity : ComponentActivity() {
 
@@ -123,19 +118,17 @@ class MainActivity : ComponentActivity() {
 
     private fun enable120HzDisplayMode() {
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                @Suppress("DEPRECATION")
-                val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                    display
-                } else {
-                    windowManager?.defaultDisplay
-                }
-                activeDisplay?.supportedModes?.maxByOrNull { it.refreshRate }?.let { maxMode ->
-                    val layoutParams = window?.attributes
-                    if (layoutParams != null && layoutParams.preferredDisplayModeId != maxMode.modeId) {
-                        layoutParams.preferredDisplayModeId = maxMode.modeId
-                        window.attributes = layoutParams
-                    }
+            @Suppress("DEPRECATION")
+            val activeDisplay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display
+            } else {
+                windowManager?.defaultDisplay
+            }
+            activeDisplay?.supportedModes?.maxByOrNull { it.refreshRate }?.let { maxMode ->
+                val layoutParams = window?.attributes
+                if (layoutParams != null && layoutParams.preferredDisplayModeId != maxMode.modeId) {
+                    layoutParams.preferredDisplayModeId = maxMode.modeId
+                    window.attributes = layoutParams
                 }
             }
         } catch (t: Throwable) {

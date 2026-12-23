@@ -64,10 +64,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.tkno.gallery.R
-import com.tkno.gallery.ui.component.BackButton
-import com.tkno.gallery.ui.component.PreferenceInfo
-import com.tkno.gallery.ui.component.PreferenceSubtitle
-import com.tkno.gallery.ui.component.PreferenceSwitchWithContainer
+import com.tkno.gallery.ui.components.BackButton
+import com.tkno.gallery.ui.components.PreferenceInfo
+import com.tkno.gallery.ui.components.PreferenceSubtitle
+import com.tkno.gallery.ui.components.PreferenceSwitchWithContainer
 import com.tkno.gallery.ui.icon.FolderCheck2Icon
 import com.tkno.gallery.ui.icon.FolderDeleteIcon
 import com.tkno.gallery.ui.page.UpdateDialog

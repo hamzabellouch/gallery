@@ -23,13 +23,10 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
-import androidx.activity.compose.BackHandler
 import androidx.appcompat.app.AppCompatDelegate
-import androidx.core.os.ConfigurationCompat
 import androidx.core.os.LocaleListCompat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -48,7 +45,6 @@ import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.ContactSupport
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
 import androidx.compose.material.icons.automirrored.outlined.Send
-import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Settings
@@ -58,7 +54,7 @@ import androidx.compose.material.icons.outlined.*
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SettingsApplications
 import androidx.compose.material.icons.rounded.ViewComfy
-import com.tkno.gallery.ui.component.SettingItem
+import com.tkno.gallery.ui.components.SettingItem
 import androidx.compose.material3.*
 import androidx.compose.ui.semantics.Role
 import kotlinx.coroutines.Job
@@ -81,7 +77,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
@@ -91,21 +86,15 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.tkno.gallery.R
-import com.tkno.gallery.ui.component.*
+import com.tkno.gallery.ui.components.*
 
 import com.tkno.gallery.ui.page.settings.BasePreferencePage
-import com.tkno.gallery.ui.page.settings.about.UpdatePage
 import com.tkno.gallery.ui.svg.drawablevectors.DynamicColorImageVectors
 import com.tkno.gallery.ui.svg.drawablevectors.coder
 import java.util.Locale
-
-enum class MenuSubScreen {
-    Main, Settings, GeneralSettings, LookAndFeel, InterfaceAndInteraction, Languages, DarkTheme, Sponsor, Troubleshooting, About, Credits, Update
-}
 
 @Composable
 fun MenuScreen(
@@ -402,7 +391,7 @@ fun GeneralSettingsPage(
 ) {
     val showResolutionBadges by SettingsManager.showResolutionBadges.collectAsState()
     val cardRoundedCorners by SettingsManager.cardRoundedCorners.collectAsState()
-    val ambientGlow by SettingsManager.ambientGlow.collectAsState()
+    val ambientMode by SettingsManager.ambientMode.collectAsState()
     val videoSeekDuration by SettingsManager.videoSeekDuration.collectAsState()
     val videoScrubberShape by SettingsManager.videoScrubberShape.collectAsState()
     val wideVideoProgressBar by SettingsManager.wideVideoProgressBar.collectAsState()
@@ -424,6 +413,9 @@ fun GeneralSettingsPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding = paddingValues
         ) {
+            item(key = "subtitle_video_player") {
+                PreferenceSubtitle(text = stringResource(id = R.string.video_player))
+            }
             item(key = "video_seek_duration") {
                 PreferenceItem(
                     title = stringResource(id = R.string.video_seek_duration),
@@ -465,16 +457,22 @@ fun GeneralSettingsPage(
                     }
                 )
             }
-            item(key = "ambient_glow") {
+            item(key = "subtitle_media_viewer") {
+                PreferenceSubtitle(text = stringResource(id = R.string.media_viewer))
+            }
+            item(key = "ambient_mode") {
                 PreferenceSwitch(
-                    title = stringResource(id = R.string.ambient_glow),
-                    icon = Icons.Outlined.AutoAwesome,
-                    isChecked = ambientGlow,
-                    description = stringResource(id = R.string.ambient_glow_desc),
+                    title = stringResource(id = R.string.ambient_mode),
+                    icon = Icons.Outlined.BlurOn,
+                    isChecked = ambientMode,
+                    description = stringResource(id = R.string.ambient_mode_desc),
                     onCheckedChange = { newValue ->
-                        SettingsManager.setAmbientGlow(newValue)
+                        SettingsManager.setAmbientMode(newValue)
                     }
                 )
+            }
+            item(key = "subtitle_display") {
+                PreferenceSubtitle(text = stringResource(id = R.string.display))
             }
             item(key = "show_resolution_badges") {
                 PreferenceSwitch(
@@ -602,12 +600,6 @@ fun GeneralSettingsPage(
             )
         }
     }
-}
-
-fun getSavedLocaleDisplayName(context: android.content.Context): String {
-    val prefs = context.getSharedPreferences("gallery_prefs", android.content.Context.MODE_PRIVATE)
-    val langTag = prefs.getString("app_language", "system") ?: "system"
-    return LanguageManager.getDisplayName(context, langTag)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -1885,7 +1877,7 @@ fun TroubleShootingPage(onNavigateBack: () -> Unit) {
                         text = stringResource(R.string.issue_tracker_hint),
                     )
                     PreferenceItem(
-                        title = stringResource(R.string.links_issue_tracker),
+                        title = stringResource(R.string.gallery_issue_tracker),
                         description = null,
                         icon = Icons.AutoMirrored.Outlined.OpenInNew,
                         onClick = { uriHandler.openUri("https://github.com/hamzabellouch/gallery/issues") },

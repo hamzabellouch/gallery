@@ -34,14 +34,6 @@ class FavoritesManager(context: Context) {
         _favoriteUris.value = current
     }
 
-    fun removeFavorites(uriStrings: Collection<String>) {
-        if (uriStrings.isEmpty()) return
-        val current = _favoriteUris.value.toMutableSet()
-        current.removeAll(uriStrings.toSet())
-        prefs.edit().putStringSet("favorite_uris", current).apply()
-        _favoriteUris.value = current
-    }
-
     fun toggleFavorites(uriStrings: Collection<String>) {
         if (uriStrings.isEmpty()) return
         val current = _favoriteUris.value.toMutableSet()
