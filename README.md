@@ -105,7 +105,7 @@ To build Gallery locally, make sure you have Android Studio (Ladybug or later) a
      ```
 
 3. Find the built APK under:
-   `app/build/outputs/apk/debug/Gallery-v0.1.0-beta-debug.apk`
+   `app/build/outputs/apk/debug/Gallery-v0.1.1-beta-debug.apk`
 
 > [!WARNING]
 > There is always a possibility of error or device-specific differences, so we assume no responsibility for any inaccuracies.

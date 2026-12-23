@@ -200,7 +200,7 @@ private data class WhatsNewItem(
 @Composable
 fun WhatsNewDialog(
     onDismissRequest: () -> Unit,
-    versionName: String = "0.1.0-beta",
+    versionName: String = "0.1.1-beta",
     releaseDate: String? = null,
     releasesUrl: String = "https://github.com/hamzabellouch/gallery/releases",
 ) {
