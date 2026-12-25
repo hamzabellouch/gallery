@@ -4,6 +4,11 @@
 An open-source, modern Android gallery application built with Jetpack Compose, Material You (Material 3), and AndroidX Media3 ExoPlayer.
 </p>
 
+> [!NOTE]
+> The project is actively under development. Core features are being built, with ongoing work on stability and upcoming improvements.
+> 
+> ![Project Progress](https://img.shields.io/badge/Progress-45%25-orange?style=for-the-badge)
+
 <img width="2724" height="1536" alt="Gallery" src="https://github.com/user-attachments/assets/efdf457b-6bac-4868-acf6-8aaca059d8ea" />
 
 
